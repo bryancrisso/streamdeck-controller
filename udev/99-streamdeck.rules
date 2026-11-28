@@ -1,0 +1,2 @@
+# Allow non-root access to Elgato Stream Deck hidraw devices
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0fd9", MODE="0660", GROUP="plugdev", TAG+="uaccess"
