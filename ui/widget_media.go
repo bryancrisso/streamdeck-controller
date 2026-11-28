@@ -31,6 +31,13 @@ func NewAlertBanner(title, subtitle string, onSnooze, onStop func()) *AlertBanne
 	}
 }
 
+// SetTitle updates the alert banner's primary heading.
+func (a *AlertBanner) SetTitle(title string) {
+	a.mu.Lock()
+	a.Title = title
+	a.mu.Unlock()
+}
+
 // Render draws the pulsing alert layout across 5x1 or 5x3 tiles.
 func (a *AlertBanner) Render(ctx RenderContext, rect Rect, tiles []*image.RGBA) {
 	if len(tiles) == 0 {

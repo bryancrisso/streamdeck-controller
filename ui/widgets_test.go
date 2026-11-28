@@ -150,7 +150,7 @@ func TestAllTenWidgetsRenderAndInteract(t *testing.T) {
 			t.Fatalf("MetricGauge OnStep delta = %d, want 1", stepDelta)
 		}
 
-		// 7. Stepper (3x1 with Tap + Repeat)
+		// 7. Stepper (3x1 with Tap + Repeat, plus wrap & 2x1 tests)
 		stepVal := 0
 		stp := NewStepper("MIN", 30, 0, 59, 5, func(v int) { stepVal = v })
 		tiles = makeTiles(3)
@@ -162,9 +162,60 @@ func TestAllTenWidgetsRenderAndInteract(t *testing.T) {
 		if stp.GetValue() != 35 || stepVal != 35 {
 			t.Fatalf("Stepper expected 35 after repeat, got %d", stp.GetValue())
 		}
+		// Middle tile on 3x1 must be a no-op even on repeat.
+		stp.HandleGesture(GestureEvent{Kind: GestureRepeat, RepeatCount: 1}, 1, 0)
+		if stp.GetValue() != 35 {
+			t.Fatalf("Stepper middle tile repeat mutated value to %d", stp.GetValue())
+		}
 		stp.HandleGesture(GestureEvent{Kind: GestureTap}, 0, 0)
 		if stp.GetValue() != 30 {
 			t.Fatalf("Stepper expected 30 after minus tap, got %d", stp.GetValue())
+		}
+
+		// Wrap when span is not divisible by step (0..55 step 5).
+		wrapMin := NewStepper("MIN", 0, 0, 55, 5, nil)
+		wrapMin.Wrap = true
+		wrapMin.Render(ctx, Rect{W: 3, H: 1}, tiles)
+		wrapMin.HandleGesture(GestureEvent{Kind: GestureTap}, 0, 0)
+		if wrapMin.GetValue() != 55 {
+			t.Fatalf("wrapMin 0-5 = %d, want 55", wrapMin.GetValue())
+		}
+		wrapMin.HandleGesture(GestureEvent{Kind: GestureTap}, 2, 0)
+		if wrapMin.GetValue() != 0 {
+			t.Fatalf("wrapMin 55+5 = %d, want 0", wrapMin.GetValue())
+		}
+
+		// 24h alarm time stepper: 07:00 (420) - 5 -> 06:55 (415), 00:00 - 5 -> 23:55 (1435).
+		alarmStp := NewStepper("ALARM", 7*60, 0, 24*60-1, 5, nil)
+		alarmStp.Wrap = true
+		alarmStp.Render(ctx, Rect{W: 3, H: 1}, tiles)
+		alarmStp.HandleGesture(GestureEvent{Kind: GestureTap}, 0, 0)
+		if alarmStp.GetValue() != 6*60+55 {
+			t.Fatalf("alarm 07:00-5 = %d, want %d (06:55)", alarmStp.GetValue(), 6*60+55)
+		}
+		alarmStp.SetValue(0)
+		alarmStp.HandleGesture(GestureEvent{Kind: GestureTap}, 0, 0)
+		if alarmStp.GetValue() != 23*60+55 {
+			t.Fatalf("alarm 00:00-5 = %d, want %d (23:55)", alarmStp.GetValue(), 23*60+55)
+		}
+		alarmStp.HandleGesture(GestureEvent{Kind: GestureTap}, 2, 0)
+		if alarmStp.GetValue() != 0 {
+			t.Fatalf("alarm 23:55+5 = %d, want 0 (00:00)", alarmStp.GetValue())
+		}
+
+		// 2x1 Stepper: tap col 0 decrements, tap col 1 increments.
+		stp2 := NewStepper("", 10, 0, 20, 1, nil)
+		tiles2 := makeTiles(2)
+		stp2.Render(ctx, Rect{W: 2, H: 1}, tiles2)
+		stp2.HandleGesture(GestureEvent{Kind: GesturePress}, 1, 0)
+		stp2.HandleGesture(GestureEvent{Kind: GestureRelease}, 1, 0)
+		stp2.HandleGesture(GestureEvent{Kind: GestureTap}, 1, 0)
+		if stp2.GetValue() != 11 {
+			t.Fatalf("2x1 Stepper expected 11, got %d", stp2.GetValue())
+		}
+		stp2.HandleGesture(GestureEvent{Kind: GestureTap}, 0, 0)
+		if stp2.GetValue() != 10 {
+			t.Fatalf("2x1 Stepper expected 10, got %d", stp2.GetValue())
 		}
 
 		// 8. AlertBanner (5x3)

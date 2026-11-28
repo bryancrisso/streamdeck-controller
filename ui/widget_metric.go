@@ -275,6 +275,7 @@ type Stepper struct {
 	OnChange   func(int)
 
 	pressedCol int
+	lastWidth  int
 }
 
 // NewStepper creates a Stepper bounded by [minVal, maxVal].
@@ -318,14 +319,15 @@ func (s *Stepper) Render(ctx RenderContext, rect Rect, tiles []*image.RGBA) {
 	if len(tiles) == 0 {
 		return
 	}
-	s.mu.RLock()
+	s.mu.Lock()
+	s.lastWidth = rect.W
 	label := s.Label
 	val := s.Value
 	fmtFn := s.FormatFunc
 	lf := s.Font
 	vf := s.ValueFont
 	pCol := s.pressedCol
-	s.mu.RUnlock()
+	s.mu.Unlock()
 
 	if lf == nil {
 		lf = sharedLabelFont
@@ -381,24 +383,37 @@ func (s *Stepper) HandleGesture(ev GestureEvent, localCol, localRow int) {
 	case GestureRelease:
 		s.pressedCol = -1
 	case GestureTap, GestureRepeat:
+		w := s.lastWidth
+		if w <= 0 {
+			w = 3
+		}
+		step := s.Step
+		if step <= 0 {
+			step = 1
+		}
 		delta := 0
 		if localCol == 0 {
-			delta = -s.Step
-		} else if localCol >= 1 {
-			// For 2-wide or 3-wide, rightmost column increments (col 1 on 2x1, col 2 on 3x1).
-			if localCol == 2 || s.pressedCol == 1 {
-				delta = s.Step
-			}
+			delta = -step
+		} else if localCol == w-1 {
+			delta = step
 		}
 		if delta != 0 {
 			next := s.Value + delta
 			span := s.Max - s.Min + 1
 			if s.Wrap && span > 0 {
-				for next < s.Min {
-					next += span
-				}
-				for next > s.Max {
-					next -= span
+				if span%step == 0 {
+					for next < s.Min {
+						next += span
+					}
+					for next > s.Max {
+						next -= span
+					}
+				} else {
+					if next < s.Min {
+						next = s.Min + ((s.Max-s.Min)/step)*step
+					} else if next > s.Max {
+						next = s.Min
+					}
 				}
 			} else {
 				if next < s.Min {

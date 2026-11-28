@@ -156,10 +156,19 @@ func main() {
 	timer.Font = goBoldSmall
 	mustAdd(home, ui.Rect{Col: 4, Row: 1, W: 1, H: 1}, timer)
 
+	var alarmTime *ui.Stepper
+	formatAlarm := func(mins int) string {
+		return fmt.Sprintf("%02d:%02d", mins/60, mins%60)
+	}
+
 	alarmToggle := ui.NewToggleButton("ALARM", true, func(on bool) {
 		fmt.Printf("[home] alarm armed=%v\n", on)
 		if on {
-			clock.SetSubLabel("07:00")
+			if alarmTime != nil {
+				clock.SetSubLabel(formatAlarm(alarmTime.GetValue()))
+			} else {
+				clock.SetSubLabel("07:00")
+			}
 		} else {
 			clock.SetSubLabel("OFF")
 		}
@@ -245,15 +254,19 @@ func main() {
 	}
 	mustAdd(controls, ui.Rect{Col: 3, Row: 1, W: 2, H: 1}, brightGauge)
 
-	alarmMin := ui.NewStepper("MIN", 0, 0, 55, 5, func(v int) {
-		fmt.Printf("[controls] alarm minute=%02d\n", v)
-		clock.SetSubLabel(fmt.Sprintf("07:%02d", v))
+	alarmTime = ui.NewStepper("ALARM", 7*60, 0, 24*60-1, 5, func(v int) {
+		t := formatAlarm(v)
+		fmt.Printf("[controls] alarm time=%s\n", t)
+		alertBanner.SetTitle(t)
+		if alarmToggle.On() {
+			clock.SetSubLabel(t)
+		}
 	})
-	alarmMin.Wrap = true
-	alarmMin.Font = goRegSmall
-	alarmMin.ValueFont = goBoldVal
-	alarmMin.FormatFunc = func(v int) string { return fmt.Sprintf("07:%02d", v) }
-	mustAdd(controls, ui.Rect{Col: 0, Row: 1, W: 3, H: 1}, alarmMin)
+	alarmTime.Wrap = true
+	alarmTime.Font = goRegSmall
+	alarmTime.ValueFont = goBoldVal
+	alarmTime.FormatFunc = formatAlarm
+	mustAdd(controls, ui.Rect{Col: 0, Row: 1, W: 3, H: 1}, alarmTime)
 
 	prevNav := &ui.NavButton{
 		Action:   ui.NavPrev,
