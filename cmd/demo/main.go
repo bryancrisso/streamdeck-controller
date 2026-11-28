@@ -77,7 +77,19 @@ func renderNumberTile(w, h, num int, bg, fg color.Color) image.Image {
 func main() {
 	probe := flag.Bool("probe", false, "run non-interactive hardware smoke test and exit")
 	brightness := flag.Int("brightness", 60, "backlight brightness percentage (0..100)")
+	debounceDelay := flag.Duration("debounce", 0, "optional software debounce window (e.g. 30ms)")
+	debounceModeFlag := flag.String("debounce-mode", "leading", "software debounce mode: leading or settle")
 	flag.Parse()
+
+	var debounceMode streamdeck.DebounceMode
+	switch *debounceModeFlag {
+	case "leading":
+		debounceMode = streamdeck.DebounceLeading
+	case "settle":
+		debounceMode = streamdeck.DebounceSettle
+	default:
+		log.Fatalf("invalid -debounce-mode %q (expected leading or settle)", *debounceModeFlag)
+	}
 
 	deck, err := streamdeck.OpenFirst()
 	if err != nil {
@@ -144,7 +156,12 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	events, errs := deck.Events(ctx)
+	events, errs := deck.EventsWithOptions(ctx, streamdeck.EventOptions{
+		Debounce: streamdeck.DebounceConfig{
+			Delay: *debounceDelay,
+			Mode:  debounceMode,
+		},
+	})
 	for {
 		select {
 		case ev, ok := <-events:

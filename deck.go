@@ -39,6 +39,11 @@ type KeyEvent struct {
 	Time    time.Time
 }
 
+// EventOptions configures optional event-stream processing such as software debouncing.
+type EventOptions struct {
+	Debounce DebounceConfig
+}
+
 // Deck represents an open Stream Deck device.
 type Deck struct {
 	transport hidraw.Transport
@@ -244,7 +249,13 @@ func (d *Deck) ClearAll() error {
 // any key transitions between pressed and released. Canceling ctx or closing
 // the Deck terminates the reader and closes both returned channels.
 func (d *Deck) Events(ctx context.Context) (<-chan KeyEvent, <-chan error) {
-	events := make(chan KeyEvent, d.info.Model.Keys*2)
+	return d.EventsWithOptions(ctx, EventOptions{})
+}
+
+// EventsWithOptions behaves like Events while applying optional event-stream
+// processing such as per-key software debouncing.
+func (d *Deck) EventsWithOptions(ctx context.Context, opts EventOptions) (<-chan KeyEvent, <-chan error) {
+	rawEvents := make(chan KeyEvent, d.info.Model.Keys*2)
 	errs := make(chan error, 1)
 	done := make(chan struct{})
 
@@ -261,7 +272,7 @@ func (d *Deck) Events(ctx context.Context) (<-chan KeyEvent, <-chan error) {
 
 	go func() {
 		defer close(done)
-		defer close(events)
+		defer close(rawEvents)
 		defer close(errs)
 
 		buf := make([]byte, d.info.Model.InputReportLen)
@@ -304,7 +315,7 @@ func (d *Deck) Events(ctx context.Context) (<-chan KeyEvent, <-chan error) {
 					Time:    now,
 				}
 				select {
-				case events <- ev:
+				case rawEvents <- ev:
 				case <-ctx.Done():
 					return
 				}
@@ -312,7 +323,10 @@ func (d *Deck) Events(ctx context.Context) (<-chan KeyEvent, <-chan error) {
 		}
 	}()
 
-	return events, errs
+	if opts.Debounce.enabled() {
+		return Debounce(ctx, rawEvents, opts.Debounce), errs
+	}
+	return rawEvents, errs
 }
 
 func (d *Deck) sendFeature(report []byte) error {

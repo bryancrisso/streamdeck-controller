@@ -8,7 +8,7 @@ Built with the Go standard library only (no CGo, no `libhidapi`, no `libusb`), m
 - Sysfs `/sys/class/hidraw` device discovery (`Discover`, `Open`, `OpenFirst`)
 - Control feature reports: `Reset`, `SetBrightness`, `SetSleepTimeout`, `FirmwareVersion`, `SerialNumber`
 - Thread-safe key image uploads (`SetKeyImage`, `SetKeyJPEG`, `SetKeyColor`, `ClearKey`, `ClearAll`) with automatic resize, 180° hardware rotation, and baseline JPEG chunking
-- Context-cancellable key press/release event stream (`Events`)
+- Context-cancellable key press/release event stream (`Events`, plus `EventsWithOptions` with optional configurable software debouncing)
 
 ## Quick Start
 
@@ -54,6 +54,27 @@ Run the interactive demo (logs key presses and highlights keys while held, `Ctrl
 ```bash
 go run ./cmd/demo
 ```
+
+Optionally enable software button debouncing (`leading` or `settle` mode):
+
+```bash
+go run ./cmd/demo -debounce 30ms -debounce-mode leading
+```
+
+## Software Debouncing
+
+`Events` performs zero buffering by default. To enable per-key debouncing, use `EventsWithOptions`:
+
+```go
+events, errs := deck.EventsWithOptions(ctx, streamdeck.EventOptions{
+	Debounce: streamdeck.DebounceConfig{
+		Delay: 30 * time.Millisecond,
+		Mode:  streamdeck.DebounceLeading, // or streamdeck.DebounceSettle
+	},
+})
+```
+
+You can also configure `PressDelay` and `ReleaseDelay` independently.
 
 ## Raspberry Pi Setup
 
