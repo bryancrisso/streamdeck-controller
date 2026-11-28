@@ -77,6 +77,25 @@ func (g *MetricGauge) PushValue(v float64) {
 	g.mu.Unlock()
 }
 
+// Configure atomically updates the gauge metadata, thresholds, and history buffer.
+func (g *MetricGauge) Configure(label, unit string, minVal, maxVal, warnAt, dangerAt float64, history []float64) {
+	g.mu.Lock()
+	g.Label = label
+	g.Unit = unit
+	g.Min = minVal
+	g.Max = maxVal
+	g.WarnAt = warnAt
+	g.DangerAt = dangerAt
+	if len(history) > 32 {
+		history = history[len(history)-32:]
+	}
+	g.history = append([]float64(nil), history...)
+	if len(g.history) > 0 {
+		g.value = g.history[len(g.history)-1]
+	}
+	g.mu.Unlock()
+}
+
 // Render draws the metric gauge across 1 or 2 tiles.
 func (g *MetricGauge) Render(ctx RenderContext, rect Rect, tiles []*image.RGBA) {
 	if len(tiles) == 0 {

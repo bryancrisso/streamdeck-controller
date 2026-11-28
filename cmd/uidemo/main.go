@@ -7,10 +7,12 @@ import (
 	"image/color"
 	"log"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
 	"streamdeck"
+	"streamdeck/sysstats"
 	"streamdeck/ui"
 )
 
@@ -95,12 +97,55 @@ func main() {
 	}
 	mustAdd(home, ui.Rect{Col: 0, Row: 1, W: 3, H: 1}, status)
 
-	cpuGauge := ui.NewMetricGauge("CPU", "C", 20, 90, ui.GaugeSparkline)
-	cpuGauge.WarnAt = 65
-	cpuGauge.DangerAt = 80
+	cpuGauge := ui.NewMetricGauge("CPU", "%", 0, 100, ui.GaugeSparkline)
+	cpuGauge.WarnAt = 70
+	cpuGauge.DangerAt = 90
 	cpuGauge.Font = goRegSmall
-	for _, v := range []float64{42, 44, 43, 46, 48, 45, 47} {
-		cpuGauge.PushValue(v)
+
+	memGauge := ui.NewMetricGauge("MEM", "%", 0, 100, ui.GaugeRing)
+	memGauge.WarnAt = 75
+	memGauge.DangerAt = 90
+	memGauge.Font = goRegSmall
+
+	var (
+		statsMu     sync.Mutex
+		showTemp    bool
+		cpuPctHist  []float64
+		cpuTempHist []float64
+	)
+
+	prevCPU, errCPU := sysstats.ReadCPUSample()
+	if errCPU == nil {
+		time.Sleep(150 * time.Millisecond)
+		if curCPU, err := sysstats.ReadCPUSample(); err == nil {
+			pct := sysstats.CPUPercent(prevCPU, curCPU)
+			prevCPU = curCPU
+			cpuPctHist = append(cpuPctHist, pct)
+			cpuGauge.PushValue(pct)
+		}
+	}
+	if tempC, err := sysstats.ReadCPUTempC(); err == nil {
+		cpuTempHist = append(cpuTempHist, tempC)
+	}
+	if memPct, err := sysstats.ReadMemoryPercent(); err == nil {
+		memGauge.SetValue(memPct)
+	}
+
+	cpuGauge.OnTap = func() {
+		statsMu.Lock()
+		showTemp = !showTemp
+		isTemp := showTemp
+		pctHist := append([]float64(nil), cpuPctHist...)
+		tempHist := append([]float64(nil), cpuTempHist...)
+		statsMu.Unlock()
+
+		if isTemp {
+			cpuGauge.Configure("TMP", "C", 20, 95, 65, 80, tempHist)
+			fmt.Println("[home] cpu gauge -> temperature (C)")
+		} else {
+			cpuGauge.Configure("CPU", "%", 0, 100, 70, 90, pctHist)
+			fmt.Println("[home] cpu gauge -> utilization (%)")
+		}
 	}
 	mustAdd(home, ui.Rect{Col: 3, Row: 1, W: 1, H: 1}, cpuGauge)
 
@@ -149,9 +194,6 @@ func main() {
 	}
 	mustAdd(home, ui.Rect{Col: 2, Row: 2, W: 1, H: 1}, alertBtn)
 
-	memGauge := ui.NewMetricGauge("MEM", "%", 0, 100, ui.GaugeRing)
-	memGauge.Font = goRegSmall
-	memGauge.SetValue(38)
 	mustAdd(home, ui.Rect{Col: 3, Row: 2, W: 1, H: 1}, memGauge)
 
 	nextNav := &ui.NavButton{
@@ -331,6 +373,13 @@ func main() {
 
 	info := deck.Info()
 	fmt.Printf("Connected: %s (%s)\n", info.Model.Name, info.Path)
+	statsMu.Lock()
+	var initTemp float64
+	if len(cpuTempHist) > 0 {
+		initTemp = cpuTempHist[len(cpuTempHist)-1]
+	}
+	statsMu.Unlock()
+	fmt.Printf("Live stats: CPU=%.1f%% TMP=%.1fC MEM=%.1f%%\n", cpuGauge.Value(), initTemp, memGauge.Value())
 
 	if *probe {
 		if err := app.Power().Apply(); err != nil {
@@ -381,9 +430,72 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	if err := app.Run(ctx); err != nil {
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				var (
+					pctVal  float64
+					hasPct  bool
+					tempVal float64
+					hasTemp bool
+				)
+				if curCPU, err := sysstats.ReadCPUSample(); err == nil {
+					if errCPU == nil {
+						pctVal = sysstats.CPUPercent(prevCPU, curCPU)
+						hasPct = true
+					}
+					prevCPU = curCPU
+					errCPU = nil
+				}
+				if tC, err := sysstats.ReadCPUTempC(); err == nil {
+					tempVal = tC
+					hasTemp = true
+				}
+				if memPct, err := sysstats.ReadMemoryPercent(); err == nil {
+					memGauge.SetValue(memPct)
+				}
+
+				statsMu.Lock()
+				if hasPct {
+					cpuPctHist = appendSample(cpuPctHist, pctVal)
+				}
+				if hasTemp {
+					cpuTempHist = appendSample(cpuTempHist, tempVal)
+				}
+				isTemp := showTemp
+				statsMu.Unlock()
+
+				if isTemp && hasTemp {
+					cpuGauge.PushValue(tempVal)
+				} else if !isTemp && hasPct {
+					cpuGauge.PushValue(pctVal)
+				}
+			}
+		}
+	}()
+
+	err = app.Run(ctx)
+	stop()
+	wg.Wait()
+	if err != nil {
 		log.Fatalf("app run: %v", err)
 	}
+}
+
+func appendSample(hist []float64, v float64) []float64 {
+	hist = append(hist, v)
+	if len(hist) > 32 {
+		hist = hist[len(hist)-32:]
+	}
+	return hist
 }
 
 func mustAdd(p *ui.Page, r ui.Rect, w ui.Widget) {
