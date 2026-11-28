@@ -1,8 +1,8 @@
 # streamdeck-controller
 
-Zero-dependency Go library for talking directly to an **Elgato Stream Deck MK.2** (`0fd9:0080`) over Linux `/dev/hidraw`.
+Zero-dependency Layer 1 Go library for talking directly to an **Elgato Stream Deck MK.2** (`0fd9:0080`) over Linux `/dev/hidraw`, paired with a Layer 2 `ui` toolkit for dashboards and bedside alarm clocks.
 
-Built with the Go standard library only (no CGo, no `libhidapi`, no `libusb`), making it trivial to cross-compile to a headless Raspberry Pi.
+Layer 1 uses the Go standard library only (no CGo, no `libhidapi`, no `libusb`), and Layer 2 adds `golang.org/x/image` embedded Go fonts alongside built-in pixel and 7-segment fonts — still compiling to a single static binary for Raspberry Pi.
 
 ## Features
 - Sysfs `/sys/class/hidraw` device discovery (`Discover`, `Open`, `OpenFirst`)
@@ -75,6 +75,23 @@ events, errs := deck.EventsWithOptions(ctx, streamdeck.EventOptions{
 ```
 
 You can also configure `PressDelay` and `ReleaseDelay` independently.
+
+## Layer 2 UI Toolkit (`ui`)
+
+The `ui` package builds a dashboard/alarm-clock runtime on top of Layer 1:
+- **Dirty-key diffing:** hashes each `72×72` RGBA tile and only uploads keys whose pixels changed.
+- **Multi-key layout & page stack:** `Page`, `PageStack` (navigation history + modal overlays).
+- **Dual font system:** built-in `PixelFont` + geometric `SevenSegFont`, plus `VectorFont` (`NewGoRegular`, `NewGoBold`, `NewGoMono`, `LoadOpenTypeFile`).
+- **Gestures & display power:** `RecognizeGestures` (tap, long-press, hold-to-repeat) and `PowerController` (`Active` / `Dimmed` / `Asleep`, brightness fading, wake-on-tap).
+- **Widgets:** `ActionButton`, `ToggleButton`, `NavButton`, `DigitalClock`, `TimerWidget`, `MetricGauge` (bar/ring/sparkline), `Stepper`, `AlertBanner`, `MediaStrip`, `StatusBanner` (segmented + scrolling marquee).
+
+Run the Layer 2 interactive demo:
+
+```bash
+go run ./cmd/uidemo
+# or non-interactive hardware probe:
+go run ./cmd/uidemo -probe
+```
 
 ## Raspberry Pi Setup
 
