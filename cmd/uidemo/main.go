@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"image/color"
 	"log"
 	"os/signal"
 	"syscall"
@@ -175,10 +176,31 @@ func main() {
 	media.OnMuteToggle = func(muted bool) { fmt.Printf("[media] muted=%v\n", muted) }
 	mustAdd(controls, ui.Rect{Col: 0, Row: 0, W: 5, H: 1}, media)
 
+	b := *brightness
+	if b < 0 {
+		b = 0
+	} else if b > 100 {
+		b = 100
+	}
+
+	curBrightness := b
 	brightGauge := ui.NewMetricGauge("BRT", "%", 0, 100, ui.GaugeBar)
 	brightGauge.Font = goRegSmall
 	brightGauge.ValueFont = goBoldVal
-	brightGauge.SetValue(float64(*brightness))
+	brightGauge.SetValue(float64(curBrightness))
+	brightGauge.OnStep = func(delta int) {
+		curBrightness += delta * 10
+		if curBrightness < 5 {
+			curBrightness = 5
+		} else if curBrightness > 100 {
+			curBrightness = 100
+		}
+		brightGauge.SetValue(float64(curBrightness))
+		if app != nil {
+			_ = app.Power().SetActiveBrightness(uint8(curBrightness))
+		}
+		fmt.Printf("[controls] brightness=%d%%\n", curBrightness)
+	}
 	mustAdd(controls, ui.Rect{Col: 3, Row: 1, W: 2, H: 1}, brightGauge)
 
 	alarmMin := ui.NewStepper("MIN", 0, 0, 55, 5, func(v int) {
@@ -202,8 +224,8 @@ func main() {
 
 	marquee := ui.NewStatusBanner()
 	marquee.Font = goBoldSmall
-	marquee.SetMarquee("LAYER 2 TOOLKIT  •  7-SEG + GO VECTOR FONTS  •  DIRTY DIFFING", 40)
-	mustAdd(controls, ui.Rect{Col: 1, Row: 2, W: 3, H: 1}, marquee)
+	marquee.SetMarquee("LAYER 2 TOOLKIT  •  TAP BRT LEFT/RIGHT TO ADJUST BRIGHTNESS", 40)
+	mustAdd(controls, ui.Rect{Col: 1, Row: 2, W: 2, H: 1}, marquee)
 
 	dimBtn := &ui.ActionButton{
 		Icon:  ui.IconSun,
@@ -221,17 +243,67 @@ func main() {
 			app.Invalidate()
 		},
 	}
-	mustAdd(controls, ui.Rect{Col: 4, Row: 2, W: 1, H: 1}, dimBtn)
+	mustAdd(controls, ui.Rect{Col: 3, Row: 2, W: 1, H: 1}, dimBtn)
+
+	calNav := &ui.NavButton{
+		Action:   ui.NavNext,
+		Pages:    pages,
+		Label:    "CAL",
+		Font:     goRegSmall,
+		ShowDots: true,
+	}
+	mustAdd(controls, ui.Rect{Col: 4, Row: 2, W: 1, H: 1}, calNav)
+
+	// Page 3: Weekly calendar view (Google Calendar-ready WeekCalendar widget).
+	calendar := ui.NewPage("calendar", m.Cols, m.Rows)
+	cal := ui.NewWeekCalendar()
+	cal.Font = goRegSmall
+	cal.TitleFont = goBoldSmall
+	cal.SetEvents(sampleWeekEvents(time.Now()))
+	cal.OnSelectDay = func(day time.Time, events []ui.CalendarEvent) {
+		fmt.Printf("[calendar] selected %s (%d events)\n", day.Format("Mon 02 Jan"), len(events))
+	}
+	cal.OnWeekChange = func(start, end time.Time) {
+		fmt.Printf("[calendar] week %s..%s\n", start.Format("02 Jan"), end.AddDate(0, 0, -1).Format("02 Jan"))
+	}
+	mustAdd(calendar, ui.Rect{Col: 0, Row: 0, W: 5, H: 2}, cal)
+
+	mustAdd(calendar, ui.Rect{Col: 0, Row: 2, W: 1, H: 1}, &ui.NavButton{
+		Action:   ui.NavPrev,
+		Pages:    pages,
+		Label:    "MEDIA",
+		Font:     goRegSmall,
+		ShowDots: true,
+	})
+	mustAdd(calendar, ui.Rect{Col: 1, Row: 2, W: 1, H: 1}, &ui.ActionButton{
+		Icon:  ui.IconLeft,
+		Label: "-WK",
+		Font:  goRegSmall,
+		OnTap: cal.PrevWeek,
+	})
+	mustAdd(calendar, ui.Rect{Col: 2, Row: 2, W: 1, H: 1}, &ui.ActionButton{
+		Icon:  ui.IconClock,
+		Label: "TODAY",
+		Font:  goRegSmall,
+		OnTap: cal.GoToday,
+	})
+	mustAdd(calendar, ui.Rect{Col: 3, Row: 2, W: 1, H: 1}, &ui.ActionButton{
+		Icon:  ui.IconRight,
+		Label: "+WK",
+		Font:  goRegSmall,
+		OnTap: cal.NextWeek,
+	})
+	mustAdd(calendar, ui.Rect{Col: 4, Row: 2, W: 1, H: 1}, &ui.NavButton{
+		Action:   ui.NavNext,
+		Pages:    pages,
+		Label:    "HOME",
+		Font:     goRegSmall,
+		ShowDots: true,
+	})
 
 	pages.Register(home)
 	pages.Register(controls)
-
-	b := *brightness
-	if b < 0 {
-		b = 0
-	} else if b > 100 {
-		b = 100
-	}
+	pages.Register(calendar)
 
 	app = ui.NewApp(deck, pages, ui.AppConfig{
 		Theme:         ui.ThemeDark,
@@ -284,6 +356,14 @@ func main() {
 		}
 		time.Sleep(600 * time.Millisecond)
 
+		_ = pages.Switch("calendar")
+		if n, err := app.RenderFrame(time.Now()); err != nil {
+			log.Fatalf("render calendar: %v", err)
+		} else {
+			fmt.Printf("Rendered calendar page (%d key uploads)\n", n)
+		}
+		time.Sleep(800 * time.Millisecond)
+
 		pages.SetOverlay(alertPage)
 		if n, err := app.RenderFrame(time.Now()); err != nil {
 			log.Fatalf("render alert overlay: %v", err)
@@ -309,5 +389,59 @@ func main() {
 func mustAdd(p *ui.Page, r ui.Rect, w ui.Widget) {
 	if err := p.Add(r, w); err != nil {
 		log.Fatalf("add widget: %v", err)
+	}
+}
+
+func sampleWeekEvents(now time.Time) []ui.CalendarEvent {
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	cyan := color.RGBA{R: 56, G: 189, B: 248, A: 255}
+	green := color.RGBA{R: 52, G: 211, B: 153, A: 255}
+	amber := color.RGBA{R: 251, G: 191, B: 36, A: 255}
+	coral := color.RGBA{R: 244, G: 63, B: 94, A: 255}
+
+	return []ui.CalendarEvent{
+		{
+			ID:     "today-1",
+			Title:  "Morning Coffee",
+			Start:  today.Add(9*time.Hour + 30*time.Minute),
+			End:    today.Add(10*time.Hour + 15*time.Minute),
+			Color:  amber,
+		},
+		{
+			ID:     "today-2",
+			Title:  "Pi Clock Build",
+			Start:  today.Add(14 * time.Hour),
+			End:    today.Add(16 * time.Hour),
+			Color:  cyan,
+		},
+		{
+			ID:     "today-3",
+			Title:  "Dinner Out",
+			Start:  today.Add(19 * time.Hour),
+			End:    today.Add(21 * time.Hour),
+			Color:  coral,
+		},
+		{
+			ID:     "tomorrow-1",
+			Title:  "Sunday Run",
+			Start:  today.AddDate(0, 0, 1).Add(10 * time.Hour),
+			End:    today.AddDate(0, 0, 1).Add(11 * time.Hour),
+			Color:  green,
+		},
+		{
+			ID:     "yesterday-1",
+			Title:  "Team Sync",
+			Start:  today.AddDate(0, 0, -1).Add(11 * time.Hour),
+			End:    today.AddDate(0, 0, -1).Add(12 * time.Hour),
+			Color:  cyan,
+		},
+		{
+			ID:     "mon-allday",
+			Title:  "Sprint Week",
+			Start:  today.AddDate(0, 0, -2),
+			End:    today.AddDate(0, 0, -1),
+			AllDay: true,
+			Color:  green,
+		},
 	}
 }

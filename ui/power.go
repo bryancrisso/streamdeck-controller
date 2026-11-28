@@ -101,6 +101,27 @@ func (p *PowerController) SetConfig(cfg PowerConfig) {
 	p.mu.Unlock()
 }
 
+// SetActiveBrightness updates ActiveBrightness (0..100) and applies it
+// immediately to the hardware if the display is currently PowerActive.
+func (p *PowerController) SetActiveBrightness(percent uint8) error {
+	if percent > 100 {
+		percent = 100
+	}
+	p.mu.Lock()
+	p.cfg.ActiveBrightness = percent
+	active := p.state == PowerActive
+	hw := p.hw
+	if active {
+		p.brightness = percent
+	}
+	p.mu.Unlock()
+
+	if active && hw != nil {
+		return hw.SetBrightness(percent)
+	}
+	return nil
+}
+
 // Apply pushes the brightness for the current power state to the hardware.
 func (p *PowerController) Apply() error {
 	p.mu.Lock()

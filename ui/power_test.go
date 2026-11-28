@@ -105,4 +105,11 @@ func TestPowerDimmedWakeDoesNotSwallowAndFade(t *testing.T) {
 	if pc.Brightness() != 60 {
 		t.Fatalf("brightness after fade = %d, want 60", pc.Brightness())
 	}
+
+	if err := pc.SetActiveBrightness(35); err != nil {
+		t.Fatalf("SetActiveBrightness: %v", err)
+	}
+	if pc.Brightness() != 35 {
+		t.Fatalf("brightness after SetActiveBrightness = %d, want 35", pc.Brightness())
+	}
 }

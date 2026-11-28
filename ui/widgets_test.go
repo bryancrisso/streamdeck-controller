@@ -123,7 +123,7 @@ func TestAllTenWidgetsRenderAndInteract(t *testing.T) {
 			t.Fatalf("TimerWidget did not reset on long-press: %v", tmr.Remaining(now))
 		}
 
-		// 6. MetricGauge (Bar, Ring, Sparkline)
+		// 6. MetricGauge (Bar, Ring, Sparkline + 2x1 OnStep)
 		for _, style := range []GaugeStyle{GaugeBar, GaugeRing, GaugeSparkline} {
 			g := NewMetricGauge("CPU", "C", 0, 100, style)
 			g.WarnAt = 60
@@ -134,6 +134,20 @@ func TestAllTenWidgetsRenderAndInteract(t *testing.T) {
 			tiles = makeTiles(1)
 			g.Render(ctx, Rect{W: 1, H: 1}, tiles)
 			assertTilesLit(t, th.name+"/MetricGauge", tiles)
+		}
+
+		stepDelta := 0
+		stepGauge := NewMetricGauge("BRT", "%", 0, 100, GaugeBar)
+		stepGauge.SetValue(50)
+		stepGauge.OnStep = func(d int) { stepDelta += d }
+		tiles = makeTiles(2)
+		stepGauge.Render(ctx, Rect{W: 2, H: 1}, tiles)
+		assertTilesLit(t, th.name+"/MetricGauge(2x1)", tiles)
+		stepGauge.HandleGesture(GestureEvent{Kind: GestureTap}, 0, 0)
+		stepGauge.HandleGesture(GestureEvent{Kind: GestureRepeat, RepeatCount: 1}, 1, 0)
+		stepGauge.HandleGesture(GestureEvent{Kind: GestureTap}, 1, 0)
+		if stepDelta != 1 {
+			t.Fatalf("MetricGauge OnStep delta = %d, want 1", stepDelta)
 		}
 
 		// 7. Stepper (3x1 with Tap + Repeat)

@@ -83,7 +83,7 @@ The `ui` package builds a dashboard/alarm-clock runtime on top of Layer 1:
 - **Multi-key layout & page stack:** `Page`, `PageStack` (navigation history + modal overlays).
 - **Dual font system:** built-in `PixelFont` + geometric `SevenSegFont`, plus `VectorFont` (`NewGoRegular`, `NewGoBold`, `NewGoMono`, `LoadOpenTypeFile`).
 - **Gestures & display power:** `RecognizeGestures` (tap, long-press, hold-to-repeat) and `PowerController` (`Active` / `Dimmed` / `Asleep`, brightness fading, wake-on-tap).
-- **Widgets:** `ActionButton`, `ToggleButton`, `NavButton`, `DigitalClock`, `TimerWidget`, `MetricGauge` (bar/ring/sparkline), `Stepper`, `AlertBanner`, `MediaStrip`, `StatusBanner` (segmented + scrolling marquee).
+- **Widgets:** `ActionButton`, `ToggleButton`, `NavButton`, `DigitalClock`, `TimerWidget`, `MetricGauge` (bar/ring/sparkline, plus optional 2×1 step buttons), `Stepper`, `AlertBanner`, `MediaStrip`, `StatusBanner` (segmented + scrolling marquee), `WeekCalendar` (`CalendarEvent`, Google Calendar–ready).
 
 Run the Layer 2 interactive demo:
 

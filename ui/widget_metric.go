@@ -29,23 +29,26 @@ type MetricGauge struct {
 	WarnAt    float64
 	DangerAt  float64
 	Precision int
-	Font      Font
-	ValueFont Font
-	OnTap     func()
+	Font       Font
+	ValueFont  Font
+	OnTap      func()
+	OnStep     func(delta int)
 
-	value   float64
-	history []float64
-	pressed bool
+	value      float64
+	history    []float64
+	pressed    bool
+	pressedCol int
 }
 
 // NewMetricGauge creates a MetricGauge with bounds [minVal, maxVal].
 func NewMetricGauge(label, unit string, minVal, maxVal float64, style GaugeStyle) *MetricGauge {
 	return &MetricGauge{
-		Label: label,
-		Unit:  unit,
-		Style: style,
-		Min:   minVal,
-		Max:   maxVal,
+		Label:      label,
+		Unit:       unit,
+		Style:      style,
+		Min:        minVal,
+		Max:        maxVal,
+		pressedCol: -1,
 	}
 }
 
@@ -93,6 +96,8 @@ func (g *MetricGauge) Render(ctx RenderContext, rect Rect, tiles []*image.RGBA) 
 	val := g.value
 	hist := append([]float64(nil), g.history...)
 	pressed := g.pressed
+	pressedCol := g.pressedCol
+	hasStep := g.OnStep != nil
 	g.mu.RUnlock()
 
 	if lf == nil {
@@ -152,10 +157,15 @@ func (g *MetricGauge) Render(ctx RenderContext, rect Rect, tiles []*image.RGBA) 
 
 	// 2x1 layout: tile 0 shows label + value, tile 1 shows large visualization.
 	for i := 0; i < 2; i++ {
-		drawTileCard(tiles[i], ctx.Theme, pressed, nil, nil)
+		isPressed := pressed && (pressedCol < 0 || pressedCol == i)
+		drawTileCard(tiles[i], ctx.Theme, isPressed, nil, nil)
 	}
 	b0 := tiles[0].Bounds()
 	b1 := tiles[1].Bounds()
+	if hasStep {
+		DrawTextAligned(tiles[0], image.Rect(b0.Min.X+7, b0.Min.Y+6, b0.Min.X+18, b0.Min.Y+18), lf, "-", ctx.Theme.TextMuted, AlignStart, AlignStart)
+		DrawTextAligned(tiles[1], image.Rect(b1.Max.X-18, b1.Min.Y+6, b1.Max.X-7, b1.Min.Y+18), lf, "+", ctx.Theme.TextMuted, AlignEnd, AlignStart)
+	}
 	if label != "" {
 		DrawTextCentered(tiles[0], image.Rect(b0.Min.X+6, b0.Min.Y+10, b0.Max.X-6, b0.Min.Y+26), lf, label, ctx.Theme.TextMuted)
 	}
@@ -177,21 +187,49 @@ func (g *MetricGauge) Render(ctx RenderContext, rect Rect, tiles []*image.RGBA) 
 	}
 }
 
-// HandleGesture invokes OnTap when tapped.
+// HandleGesture invokes OnStep (when configured on multi-tile gauges) or OnTap.
 func (g *MetricGauge) HandleGesture(ev GestureEvent, localCol, localRow int) {
-	var cb func()
+	var (
+		tapCb  func()
+		stepCb func(int)
+		delta  int
+	)
 	g.mu.Lock()
 	switch ev.Kind {
 	case GesturePress:
 		g.pressed = true
+		g.pressedCol = localCol
 	case GestureRelease:
 		g.pressed = false
+		g.pressedCol = -1
 	case GestureTap:
-		cb = g.OnTap
+		if g.OnStep != nil {
+			stepCb = g.OnStep
+			if localCol == 0 {
+				delta = -1
+			} else {
+				delta = 1
+			}
+		} else {
+			tapCb = g.OnTap
+		}
+	case GestureRepeat:
+		if g.OnStep != nil {
+			stepCb = g.OnStep
+			if localCol == 0 {
+				delta = -1
+			} else {
+				delta = 1
+			}
+		}
 	}
 	g.mu.Unlock()
-	if cb != nil {
-		cb()
+	if stepCb != nil {
+		stepCb(delta)
+		return
+	}
+	if tapCb != nil {
+		tapCb()
 	}
 }
 
