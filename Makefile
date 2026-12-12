@@ -21,12 +21,12 @@ build-armv7:
 
 install-udev:
 	scp udev/99-streamdeck.rules $(HOST):/tmp/99-streamdeck.rules
-	ssh $(HOST) "sudo mv /tmp/99-streamdeck.rules /etc/udev/rules.d/ && sudo usermod -aG plugdev \$$USER && sudo udevadm control --reload-rules && sudo udevadm trigger"
+	ssh -t $(HOST) "sudo mv /tmp/99-streamdeck.rules /etc/udev/rules.d/ && sudo usermod -aG plugdev \$$USER && sudo udevadm control --reload-rules && sudo udevadm trigger"
 
 install-service:
 	scp deploy/pideck.service $(HOST):/tmp/pideck@.service
-	ssh $(HOST) "sudo mv /tmp/pideck@.service /etc/systemd/system/pideck@.service && sudo systemctl daemon-reload && sudo systemctl enable pideck@$(REMOTE_USER)"
+	ssh -t $(HOST) "sudo mv /tmp/pideck@.service /etc/systemd/system/pideck@.service && sudo systemctl daemon-reload && sudo systemctl enable pideck@$(REMOTE_USER)"
 
 deploy: build-arm64
 	scp $(BIN_DIR)/pideck-arm64 $(HOST):/tmp/pideck
-	ssh $(HOST) "sudo mv /tmp/pideck /usr/local/bin/pideck && sudo chmod +x /usr/local/bin/pideck && sudo systemctl restart pideck@$(REMOTE_USER)"
+	ssh -t $(HOST) "sudo mv /tmp/pideck /usr/local/bin/pideck && sudo chmod +x /usr/local/bin/pideck && sudo systemctl restart pideck@$(REMOTE_USER)"
