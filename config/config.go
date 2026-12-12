@@ -93,7 +93,7 @@ func DefaultPath() string {
 func DefaultConfig() Config {
 	use24 := true
 	return Config{
-		ListenAddr:   ":8787",
+		ListenAddr:   ":80",
 		DebounceMs:   25,
 		DebounceMode: "leading",
 		NightSchedule: NightSchedule{
@@ -217,7 +217,7 @@ func Save(path string, cfg Config) error {
 // Normalize fills in sensible defaults for omitted fields.
 func (c *Config) Normalize() {
 	if strings.TrimSpace(c.ListenAddr) == "" {
-		c.ListenAddr = ":8787"
+		c.ListenAddr = ":80"
 	}
 	if c.DebounceMode == "" {
 		c.DebounceMode = "leading"

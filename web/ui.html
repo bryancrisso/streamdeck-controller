@@ -25,8 +25,8 @@
   section.active { display: block; }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
   .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-  button.btn { background: var(--accent); color: #081018; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 700; cursor: pointer; }
-  button.btn.sec { background: var(--card2); color: var(--text); border: 1px solid var(--border); }
+  button.btn, a.btn { background: var(--accent); color: #081018; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 700; cursor: pointer; text-decoration: none; font-size: 13px; display: inline-flex; align-items: center; }
+  button.btn.sec, a.btn.sec { background: var(--card2); color: var(--text); border: 1px solid var(--border); }
   button.btn.danger { background: var(--err); color: #fff; }
   button.btn.warn { background: var(--warn); color: #111; }
   input, select, textarea { background: #101620; color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 7px 10px; font-size: 13px; }
@@ -54,6 +54,7 @@
     <button class="btn sec" onclick="powerAction('wake')">Wake</button>
     <button class="btn sec" onclick="powerAction('dim')">Dim</button>
     <button class="btn sec" onclick="powerAction('sleep')">Sleep</button>
+    <a id="cockpitLink" class="btn sec" href="#" target="_blank" rel="noopener">Cockpit ↗</a>
   </div>
 </header>
 
@@ -468,6 +469,7 @@ async function refreshState() {
   } catch (e) {}
 }
 
+document.getElementById('cockpitLink').href = 'http://' + location.hostname + ':9090';
 document.getElementById('curlExample').textContent =
   `curl -X POST ${location.origin}/api/status -H 'Content-Type: application/json' \\\n  -d '{"id":"backup","label":"BACKUP","value":"OK","level":"ok","ttl":"24h"}'`;
 

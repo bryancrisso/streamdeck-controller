@@ -96,18 +96,18 @@ go run ./cmd/uidemo -probe
 ## Layer 3 Daemon (`cmd/pideck`)
 
 `pideck` is the headless Raspberry Pi / Libre Computer Solitude alarm clock & dashboard daemon:
-- **JSON config + embedded Web UI (`:8787`):** Edit the `5×3` page layout, alarms, night schedule, and status routing rules visually in your browser or directly in `~/.config/pideck/config.json` (hot-reloads immediately or on `SIGHUP`).
+- **JSON config + embedded Web UI (`:80`):** Edit the `5×3` page layout, alarms, night schedule, and status routing rules visually in your browser or directly in `~/.config/pideck/config.json` (hot-reloads immediately or on `SIGHUP`), with a direct header link to Cockpit (`:9090`).
 - **Persistent Alarm Engine + Audio:** Multiple recurring alarms, snooze, sunrise brightness ramp, and looping alarm audio (`aplay`/`paplay`/`mpv` with built-in synthesized WAV chime).
 - **USB Hotplug & Reconnect:** Automatically waits for or reconnects to the Stream Deck if unplugged/replugged.
 - **Push-Status API for external scripts:**
   ```bash
   # Push a status with TTL expiry
-  curl -X POST http://127.0.0.1:8787/api/status \
+  curl -X POST http://solitude/api/status \
     -H 'Content-Type: application/json' \
     -d '{"id":"backup","label":"BACKUP","value":"OK","level":"ok","ttl":"24h"}'
 
   # Trigger a one-shot full-deck alert
-  curl -X POST http://127.0.0.1:8787/api/alert \
+  curl -X POST http://solitude/api/alert \
     -H 'Content-Type: application/json' \
     -d '{"title":"BUILD","subtitle":"FAILED","chime":true}'
   ```
