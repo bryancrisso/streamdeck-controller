@@ -14,14 +14,41 @@ import (
 
 // Config is the root JSON configuration shared by the pideck daemon and Web UI.
 type Config struct {
-	ListenAddr    string        `json:"listen_addr"`
-	DebounceMs    int           `json:"debounce_ms"`
-	DebounceMode  string        `json:"debounce_mode"` // "leading" or "settle"
-	AudioFile     string        `json:"audio_file,omitempty"`
-	NightSchedule NightSchedule `json:"night_schedule"`
-	Alarms        []AlarmConfig `json:"alarms"`
-	StatusRules   []StatusRule  `json:"status_rules"`
-	Pages         []PageConfig  `json:"pages"`
+	ListenAddr    string         `json:"listen_addr"`
+	DebounceMs    int            `json:"debounce_ms"`
+	DebounceMode  string         `json:"debounce_mode"` // "leading" or "settle"
+	AudioFile     string         `json:"audio_file,omitempty"`
+	NightSchedule NightSchedule  `json:"night_schedule"`
+	Calendar      CalendarConfig `json:"calendar"`
+	Weather       WeatherConfig  `json:"weather"`
+	Alarms        []AlarmConfig  `json:"alarms"`
+	StatusRules   []StatusRule   `json:"status_rules"`
+	Pages         []PageConfig   `json:"pages"`
+}
+
+// CalendarConfig configures one or more iCal (.ics) feeds (e.g. Google Calendar).
+type CalendarConfig struct {
+	Enabled       bool           `json:"enabled"`
+	RefreshMins   int            `json:"refresh_mins"`
+	StartOnMonday *bool          `json:"start_on_monday,omitempty"`
+	Feeds         []CalendarFeed `json:"feeds"`
+}
+
+// CalendarFeed describes a single .ics calendar subscription.
+type CalendarFeed struct {
+	Name  string `json:"name"`
+	URL   string `json:"url"`
+	Color string `json:"color,omitempty"` // optional hex #RRGGBB
+}
+
+// WeatherConfig configures the zero-API-key Open-Meteo weather fetcher.
+type WeatherConfig struct {
+	Enabled     bool    `json:"enabled"`
+	Location    string  `json:"location,omitempty"`
+	Latitude    float64 `json:"latitude"`
+	Longitude   float64 `json:"longitude"`
+	Units       string  `json:"units"` // "c" or "f"
+	RefreshMins int     `json:"refresh_mins"`
 }
 
 // NightSchedule controls automatic day/night brightness and sleep timeouts.
@@ -96,6 +123,7 @@ func DefaultPath() string {
 // DefaultConfig returns a ready-to-run 3-page alarm clock & dashboard layout.
 func DefaultConfig() Config {
 	use24 := true
+	startMon := true
 	return Config{
 		ListenAddr:   ":80",
 		DebounceMs:   25,
@@ -108,6 +136,17 @@ func DefaultConfig() Config {
 			NightBrightness: 6,
 			NightDimAfter:   "20s",
 			NightSleepAfter: "2m",
+		},
+		Calendar: CalendarConfig{
+			Enabled:       false,
+			RefreshMins:   15,
+			StartOnMonday: &startMon,
+			Feeds:         []CalendarFeed{},
+		},
+		Weather: WeatherConfig{
+			Enabled:     false,
+			Units:       "c",
+			RefreshMins: 15,
 		},
 		Alarms: []AlarmConfig{
 			{
@@ -238,6 +277,16 @@ func (c *Config) Normalize() {
 	if c.NightSchedule.NightBrightness > 100 {
 		c.NightSchedule.NightBrightness = 100
 	}
+	if c.Calendar.RefreshMins <= 0 {
+		c.Calendar.RefreshMins = 15
+	}
+	if c.Weather.RefreshMins <= 0 {
+		c.Weather.RefreshMins = 15
+	}
+	c.Weather.Units = strings.ToLower(strings.TrimSpace(c.Weather.Units))
+	if c.Weather.Units == "" {
+		c.Weather.Units = "c"
+	}
 	for i := range c.Alarms {
 		if c.Alarms[i].ID == "" {
 			c.Alarms[i].ID = fmt.Sprintf("alarm-%d", i+1)
@@ -292,6 +341,21 @@ func (c Config) Validate(cols, rows int) error {
 	for _, a := range c.Alarms {
 		if _, _, err := ParseHHMM(a.Time); err != nil {
 			return fmt.Errorf("alarm %q invalid time: %w", a.ID, err)
+		}
+	}
+	for _, f := range c.Calendar.Feeds {
+		if f.Color != "" {
+			if _, ok := ParseHexColor(f.Color); !ok {
+				return fmt.Errorf("calendar feed %q invalid color %q", f.Name, f.Color)
+			}
+		}
+	}
+	if c.Weather.Units != "" && c.Weather.Units != "c" && c.Weather.Units != "f" {
+		return fmt.Errorf("invalid weather.units %q (expected c or f)", c.Weather.Units)
+	}
+	if c.Weather.Enabled {
+		if c.Weather.Latitude < -90 || c.Weather.Latitude > 90 || c.Weather.Longitude < -180 || c.Weather.Longitude > 180 {
+			return fmt.Errorf("invalid weather coordinates (%.4f, %.4f)", c.Weather.Latitude, c.Weather.Longitude)
 		}
 	}
 	for _, r := range c.StatusRules {

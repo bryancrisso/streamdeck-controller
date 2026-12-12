@@ -18,6 +18,7 @@ import (
 	"streamdeck/alarm"
 	"streamdeck/audio"
 	"streamdeck/config"
+	"streamdeck/feeds"
 	"streamdeck/statusapi"
 	"streamdeck/sysstats"
 	"streamdeck/ui"
@@ -64,6 +65,14 @@ type daemon struct {
 	cpuPctHist  []float64
 	cpuTempHist []float64
 
+	feedsMu    sync.RWMutex
+	calEvents  []ui.CalendarEvent
+	calUpdated time.Time
+	calErr     string
+	weather    *feeds.WeatherData
+	weatherErr string
+	syncCh     chan struct{}
+
 	rootCtx context.Context
 }
 
@@ -89,6 +98,7 @@ func newDaemon(ctx context.Context, cfgPath string, cfg config.Config) (*daemon,
 		alarms:      alarm.NewEngine(cfg.Alarms),
 		player:      audio.NewPlayer(),
 		statusStore: statusapi.NewStore(cfg.StatusRules),
+		syncCh:      make(chan struct{}, 1),
 		rootCtx:     ctx,
 	}
 
@@ -139,6 +149,7 @@ func (d *daemon) ApplyConfig(cfg config.Config) error {
 	}
 	d.pages.ReplaceAll(built)
 	d.applySchedule(time.Now(), true)
+	d.SyncFeedsNow()
 
 	d.appMu.RLock()
 	app := d.app
@@ -287,6 +298,119 @@ func (d *daemon) calendarNav(action string) {
 			cal.GoToday()
 		case "next":
 			cal.NextWeek()
+		}
+	}
+}
+
+func (d *daemon) cachedCalendarEvents() []ui.CalendarEvent {
+	d.feedsMu.RLock()
+	defer d.feedsMu.RUnlock()
+	return append([]ui.CalendarEvent(nil), d.calEvents...)
+}
+
+func (d *daemon) cachedWeather() (*feeds.WeatherData, string) {
+	d.feedsMu.RLock()
+	defer d.feedsMu.RUnlock()
+	if d.weather == nil {
+		return nil, d.weatherErr
+	}
+	cp := *d.weather
+	return &cp, d.weatherErr
+}
+
+func (d *daemon) FeedsState() web.FeedsStatus {
+	d.feedsMu.RLock()
+	defer d.feedsMu.RUnlock()
+	st := web.FeedsStatus{
+		CalendarEvents:  len(d.calEvents),
+		CalendarUpdated: d.calUpdated,
+		CalendarErr:     d.calErr,
+		WeatherErr:      d.weatherErr,
+	}
+	if d.weather != nil {
+		cp := *d.weather
+		st.Weather = &cp
+	}
+	return st
+}
+
+func (d *daemon) SyncFeedsNow() {
+	select {
+	case d.syncCh <- struct{}{}:
+	default:
+	}
+}
+
+func (d *daemon) syncFeedsOnce(ctx context.Context) {
+	cfg := d.GetConfig()
+	now := time.Now()
+
+	if cfg.Calendar.Enabled && len(cfg.Calendar.Feeds) > 0 {
+		winStart := now.AddDate(0, 0, -14)
+		winEnd := now.AddDate(0, 0, 60)
+		evs, err := feeds.FetchCalendarFeeds(ctx, nil, cfg.Calendar.Feeds, winStart, winEnd)
+		d.feedsMu.Lock()
+		if err != nil {
+			d.calErr = err.Error()
+		} else {
+			d.calEvents = evs
+			d.calUpdated = time.Now()
+			d.calErr = ""
+		}
+		d.feedsMu.Unlock()
+
+		if err == nil {
+			d.widgetsMu.RLock()
+			cals := append([]*ui.WeekCalendar(nil), d.calendars...)
+			d.widgetsMu.RUnlock()
+			for _, cal := range cals {
+				cal.SetEvents(evs)
+			}
+		}
+	}
+
+	if cfg.Weather.Enabled {
+		w, err := feeds.FetchWeather(ctx, nil, cfg.Weather)
+		d.feedsMu.Lock()
+		if err != nil {
+			d.weatherErr = err.Error()
+		} else {
+			d.weather = &w
+			d.weatherErr = ""
+		}
+		d.feedsMu.Unlock()
+	}
+}
+
+func (d *daemon) runFeedsLoop(ctx context.Context) {
+	d.syncFeedsOnce(ctx)
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+
+	lastCal := time.Now()
+	lastWeather := time.Now()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-d.syncCh:
+			d.syncFeedsOnce(ctx)
+			lastCal = time.Now()
+			lastWeather = time.Now()
+		case now := <-ticker.C:
+			cfg := d.GetConfig()
+			calDue := cfg.Calendar.Enabled && len(cfg.Calendar.Feeds) > 0 && now.Sub(lastCal) >= time.Duration(cfg.Calendar.RefreshMins)*time.Minute
+			wDue := cfg.Weather.Enabled && now.Sub(lastWeather) >= time.Duration(cfg.Weather.RefreshMins)*time.Minute
+			if calDue || wDue {
+				d.syncFeedsOnce(ctx)
+				if calDue {
+					lastCal = now
+				}
+				if wDue {
+					lastWeather = now
+				}
+			}
 		}
 	}
 }
@@ -733,10 +857,14 @@ func main() {
 	}()
 
 	var wg sync.WaitGroup
-	wg.Add(1)
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		d.runBackground(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		d.runFeedsLoop(ctx)
 	}()
 
 	d.runUSBHotplugLoop(ctx)

@@ -24,6 +24,7 @@ type fakeController struct {
 	lastPower    string
 	testAlarmCnt int
 	lastTapped   int
+	syncCount    int
 }
 
 func newFakeController() *fakeController {
@@ -75,6 +76,12 @@ func (f *fakeController) SetPower(action string) error {
 }
 func (f *fakeController) DeckState() DeckStatus {
 	return DeckStatus{Connected: true, Model: "Stream Deck MK.2", PowerState: "active", Brightness: 70}
+}
+func (f *fakeController) FeedsState() FeedsStatus { return FeedsStatus{CalendarEvents: 3} }
+func (f *fakeController) SyncFeedsNow() {
+	f.mu.Lock()
+	f.syncCount++
+	f.mu.Unlock()
 }
 func (f *fakeController) TileSnapshot(key int) *image.RGBA {
 	return image.NewRGBA(image.Rect(0, 0, 72, 72))
@@ -144,5 +151,12 @@ func TestWebServerEndpoints(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/key/7/tap", nil))
 	if rec.Code != http.StatusOK || ctrl.lastTapped != 7 {
 		t.Fatalf("POST /api/key/7/tap = %d, lastTapped=%d", rec.Code, ctrl.lastTapped)
+	}
+
+	// 7. Manual feeds sync trigger.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/feeds/sync", nil))
+	if rec.Code != http.StatusOK || ctrl.syncCount != 1 {
+		t.Fatalf("POST /api/feeds/sync = %d, syncCount=%d", rec.Code, ctrl.syncCount)
 	}
 }

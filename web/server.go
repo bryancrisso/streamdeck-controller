@@ -13,6 +13,7 @@ import (
 
 	"streamdeck/alarm"
 	"streamdeck/config"
+	"streamdeck/feeds"
 	"streamdeck/statusapi"
 )
 
@@ -32,6 +33,15 @@ type DeckStatus struct {
 	Mem        float64 `json:"mem_percent"`
 }
 
+// FeedsStatus summarizes live Google Calendar (.ics) and Open-Meteo weather state.
+type FeedsStatus struct {
+	CalendarEvents  int                `json:"calendar_events"`
+	CalendarUpdated time.Time          `json:"calendar_updated,omitempty"`
+	CalendarErr     string             `json:"calendar_err,omitempty"`
+	Weather         *feeds.WeatherData `json:"weather,omitempty"`
+	WeatherErr      string             `json:"weather_err,omitempty"`
+}
+
 // Controller connects the HTTP Web UI & Push API to the live pideck daemon.
 type Controller interface {
 	GetConfig() config.Config
@@ -44,6 +54,8 @@ type Controller interface {
 	ActiveAlarm() *alarm.ActiveAlarm
 	SetPower(action string) error
 	DeckState() DeckStatus
+	FeedsState() FeedsStatus
+	SyncFeedsNow()
 	TileSnapshot(key int) *image.RGBA
 	SimulateTap(key int) error
 }
@@ -84,6 +96,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/power/{action}", s.handlePower)
 	s.mux.HandleFunc("GET /api/tile/{key}", s.handleTilePNG)
 	s.mux.HandleFunc("POST /api/key/{key}/tap", s.handleSimulateTap)
+	s.mux.HandleFunc("POST /api/feeds/sync", s.handleFeedsSync)
+	s.mux.HandleFunc("GET /api/weather/geocode", s.handleGeocode)
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -104,6 +118,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"deck":     s.ctrl.DeckState(),
+		"feeds":    s.ctrl.FeedsState(),
 		"alarm":    s.ctrl.ActiveAlarm(),
 		"statuses": s.ctrl.StatusStore().List(now),
 		"now":      now,
@@ -238,6 +253,21 @@ func (s *Server) handleSimulateTap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key": key})
+}
+
+func (s *Server) handleFeedsSync(w http.ResponseWriter, r *http.Request) {
+	s.ctrl.SyncFeedsNow()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleGeocode(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	res, err := feeds.GeocodeCity(r.Context(), nil, q)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

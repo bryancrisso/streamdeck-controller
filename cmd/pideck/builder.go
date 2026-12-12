@@ -11,9 +11,110 @@ import (
 	"time"
 
 	"streamdeck/config"
+	"streamdeck/feeds"
 	"streamdeck/statusapi"
 	"streamdeck/ui"
 )
+
+type weatherWidget struct {
+	mu      sync.RWMutex
+	getData func() (*feeds.WeatherData, string)
+	onTap   func()
+	font    ui.Font
+	valFont ui.Font
+	pressed bool
+}
+
+func (w *weatherWidget) Render(ctx ui.RenderContext, rect ui.Rect, tiles []*image.RGBA) {
+	if len(tiles) == 0 {
+		return
+	}
+	w.mu.RLock()
+	pressed := w.pressed
+	w.mu.RUnlock()
+
+	data, errStr := w.getData()
+	bg := ctx.Theme.Surface
+	if pressed {
+		bg = ctx.Theme.SurfacePressed
+	}
+
+	if data == nil {
+		for i, tile := range tiles {
+			b := tile.Bounds().Inset(2)
+			ui.FillRoundedRect(tile, b, 10, bg)
+			ui.StrokeRoundedRect(tile, b, 10, 1, ctx.Theme.Border)
+			if i == 0 {
+				msg := "SET LOC"
+				if errStr != "" {
+					msg = "OFFLINE"
+				}
+				ui.DrawTextCentered(tile, image.Rect(b.Min.X+4, b.Min.Y+10, b.Max.X-4, b.Min.Y+28), w.font, "WEATHER", ctx.Theme.TextMuted)
+				ui.DrawTextCentered(tile, image.Rect(b.Min.X+4, b.Min.Y+30, b.Max.X-4, b.Max.Y-10), w.font, msg, ctx.Theme.Warning)
+			}
+		}
+		return
+	}
+
+	icon := ui.IconSun
+	accent := ctx.Theme.Warning
+	if data.Code >= 51 {
+		icon = ui.IconThermometer
+		accent = ctx.Theme.Accent
+	}
+	if data.Code >= 95 {
+		icon = ui.IconAlert
+		accent = ctx.Theme.Danger
+	}
+	tempStr := fmt.Sprintf("%.0f%s", data.Temp, data.Unit)
+	hlStr := fmt.Sprintf("H%.0f L%.0f", data.High, data.Low)
+
+	if len(tiles) == 1 {
+		tile := tiles[0]
+		b := tile.Bounds().Inset(2)
+		ui.FillRoundedRect(tile, b, 10, bg)
+		ui.StrokeRoundedRect(tile, b, 10, 1, accent)
+		ui.DrawTextCentered(tile, image.Rect(b.Min.X+4, b.Min.Y+6, b.Max.X-4, b.Min.Y+20), w.font, data.Condition, accent)
+		ui.DrawTextCentered(tile, image.Rect(b.Min.X+4, b.Min.Y+20, b.Max.X-4, b.Min.Y+48), w.valFont, tempStr, ctx.Theme.Text)
+		ui.DrawTextCentered(tile, image.Rect(b.Min.X+4, b.Max.Y-20, b.Max.X-4, b.Max.Y-5), w.font, hlStr, ctx.Theme.TextMuted)
+		return
+	}
+
+	// 2x1 layout: tile 0 icon + temp, tile 1 condition + high/low + precip.
+	for _, tile := range tiles[:2] {
+		b := tile.Bounds().Inset(2)
+		ui.FillRoundedRect(tile, b, 10, bg)
+		ui.StrokeRoundedRect(tile, b, 10, 1, accent)
+	}
+	b0 := tiles[0].Bounds().Inset(2)
+	ui.DrawIcon(tiles[0], image.Rect(b0.Min.X+20, b0.Min.Y+6, b0.Max.X-20, b0.Min.Y+34), icon, accent)
+	ui.DrawTextCentered(tiles[0], image.Rect(b0.Min.X+4, b0.Min.Y+36, b0.Max.X-4, b0.Max.Y-6), w.valFont, tempStr, ctx.Theme.Text)
+
+	b1 := tiles[1].Bounds().Inset(2)
+	ui.DrawTextCentered(tiles[1], image.Rect(b1.Min.X+4, b1.Min.Y+8, b1.Max.X-4, b1.Min.Y+24), w.font, data.Condition, accent)
+	ui.DrawTextCentered(tiles[1], image.Rect(b1.Min.X+4, b1.Min.Y+26, b1.Max.X-4, b1.Min.Y+42), w.font, hlStr, ctx.Theme.Text)
+	ui.DrawTextCentered(tiles[1], image.Rect(b1.Min.X+4, b1.Max.Y-20, b1.Max.X-4, b1.Max.Y-5), w.font, fmt.Sprintf("RAIN %d%%", data.PrecipPct), ctx.Theme.TextMuted)
+}
+
+func (w *weatherWidget) HandleGesture(ev ui.GestureEvent, localCol, localRow int) {
+	w.mu.Lock()
+	switch ev.Kind {
+	case ui.GesturePress:
+		w.pressed = true
+		w.mu.Unlock()
+	case ui.GestureRelease:
+		w.pressed = false
+		w.mu.Unlock()
+	case ui.GestureTap:
+		cb := w.onTap
+		w.mu.Unlock()
+		if cb != nil {
+			cb()
+		}
+	default:
+		w.mu.Unlock()
+	}
+}
 
 type statusSlotWidget struct {
 	mu       sync.RWMutex
@@ -411,8 +512,20 @@ func (d *daemon) buildWidget(cfg config.Config, wc config.WidgetConfig, clocks *
 		cal := ui.NewWeekCalendar()
 		cal.Font = d.fonts.regSmall
 		cal.TitleFont = d.fonts.boldSmall
+		if cfg.Calendar.StartOnMonday != nil {
+			cal.StartOnMonday = *cfg.Calendar.StartOnMonday
+		}
+		cal.SetEvents(d.cachedCalendarEvents())
 		*calendars = append(*calendars, cal)
 		return cal
+
+	case "weather":
+		return &weatherWidget{
+			getData: d.cachedWeather,
+			onTap:   d.SyncFeedsNow,
+			font:    d.fonts.regSmall,
+			valFont: d.fonts.boldVal,
+		}
 
 	case "cal_prev":
 		label := wc.Label

@@ -68,6 +68,7 @@
 <nav>
   <button class="active" onclick="showTab('layout', this)">Layout (5×3)</button>
   <button onclick="showTab('alarms', this)">Alarms</button>
+  <button onclick="showTab('feeds', this)">Calendar & Weather</button>
   <button onclick="showTab('statuses', this)">Push Statuses & Rules</button>
   <button onclick="showTab('night', this)">Night & Power</button>
   <button onclick="showTab('raw', this)">Raw JSON</button>
@@ -108,7 +109,7 @@
             <option>alarm_toggle</option><option>alarm_stepper</option><option>brightness</option>
             <option>sleep</option><option>dim</option><option>media</option>
             <option>calendar</option><option>cal_prev</option><option>cal_today</option><option>cal_next</option>
-            <option>nav</option><option>command</option>
+            <option>weather</option><option>nav</option><option>command</option>
           </select></label>
           <label>Col<input id="wCol" type="number" min="0" max="4" value="0" style="width:58px"></label>
           <label>Row<input id="wRow" type="number" min="0" max="2" value="0" style="width:58px"></label>
@@ -169,6 +170,55 @@
         <thead><tr><th>Enabled</th><th>Time</th><th>Label</th><th>Days (csv)</th><th>Snooze (m)</th><th>Sunrise (s)</th><th></th></tr></thead>
         <tbody id="alarmsBody"></tbody>
       </table>
+    </div>
+  </section>
+
+  <section id="tab-feeds">
+    <div class="card">
+      <div class="row" style="justify-content:space-between; margin-bottom:10px">
+        <div>
+          <strong>Google Calendar (.ics Feeds)</strong>
+          <div style="font-size:12px;color:var(--muted)">Google Calendar → Settings → your calendar → <em>Secret address in iCal format</em></div>
+        </div>
+        <div class="row">
+          <span id="calStatus" class="pill">Idle</span>
+          <button class="btn sec" onclick="postJSON('/api/feeds/sync', {})">Sync Now</button>
+          <button class="btn sec" onclick="addCalFeed()">+ Add Feed</button>
+          <button class="btn" onclick="saveFeeds()">Save</button>
+        </div>
+      </div>
+      <div class="row" style="margin-bottom:10px">
+        <label style="flex-direction:row;align-items:center;gap:6px"><input id="calEnabled" type="checkbox"> Enable Calendar Sync</label>
+        <label style="flex-direction:row;align-items:center;gap:6px"><input id="calMon" type="checkbox"> Start Week on Monday</label>
+        <label>Refresh (mins)<input id="calRefresh" type="number" min="1" max="1440" style="width:80px"></label>
+      </div>
+      <table>
+        <thead><tr><th>Name</th><th>iCal (.ics) URL</th><th>Color</th><th></th></tr></thead>
+        <tbody id="calFeedsBody"></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between; margin-bottom:10px">
+        <strong>Open-Meteo Weather (No API Key)</strong>
+        <div class="row">
+          <span id="weatherStatus" class="pill">Not configured</span>
+          <button class="btn sec" onclick="postJSON('/api/feeds/sync', {})">Sync Now</button>
+          <button class="btn" onclick="saveFeeds()">Save</button>
+        </div>
+      </div>
+      <div class="row" style="margin-bottom:10px">
+        <label style="flex-direction:row;align-items:center;gap:6px"><input id="wEnabled" type="checkbox"> Enable Weather</label>
+        <label>City Lookup<span class="row" style="gap:6px">
+          <input id="wLoc" placeholder="e.g. London" style="width:150px">
+          <button class="btn sec" onclick="lookupCity()">Lookup Lat/Lon</button>
+        </span></label>
+        <label>Latitude<input id="wLat" type="number" step="0.0001" style="width:100px"></label>
+        <label>Longitude<input id="wLon" type="number" step="0.0001" style="width:100px"></label>
+        <label>Units<select id="wUnits"><option value="c">°C</option><option value="f">°F</option></select></label>
+        <label>Refresh (mins)<input id="wRefresh" type="number" min="5" max="1440" style="width:80px"></label>
+      </div>
+      <div style="font-size:12px;color:var(--muted)">Tip: Add a <code>weather</code> widget (1×1 or 2×1) in the Layout tab to display it on your Stream Deck.</div>
     </div>
   </section>
 
@@ -309,6 +359,7 @@ function renderAll() {
   renderGrid();
   updateEditorFields();
   renderAlarms();
+  renderFeeds();
   renderRules();
   renderNight();
   document.getElementById('rawJson').value = JSON.stringify(cfg, null, 2);
@@ -515,6 +566,68 @@ function addAlarm() {
   renderAlarms();
 }
 
+function renderFeeds() {
+  const c = cfg.calendar || { feeds: [] };
+  document.getElementById('calEnabled').checked = !!c.enabled;
+  document.getElementById('calMon').checked = c.start_on_monday !== false;
+  document.getElementById('calRefresh').value = c.refresh_mins || 15;
+  const tb = document.getElementById('calFeedsBody');
+  tb.innerHTML = '';
+  (c.feeds || []).forEach((f, i) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><input value="${f.name||''}" style="width:110px" onchange="cfg.calendar.feeds[${i}].name=this.value"></td>
+      <td><input value="${f.url||''}" placeholder="https://calendar.google.com/calendar/ical/.../basic.ics" style="width:100%;min-width:260px" onchange="cfg.calendar.feeds[${i}].url=this.value"></td>
+      <td><input type="color" value="${f.color||'#38bdf8'}" style="width:42px;height:30px;padding:2px" onchange="cfg.calendar.feeds[${i}].color=this.value"></td>
+      <td><button class="btn danger" onclick="cfg.calendar.feeds.splice(${i},1);renderFeeds()">X</button></td>`;
+    tb.appendChild(tr);
+  });
+
+  const w = cfg.weather || {};
+  document.getElementById('wEnabled').checked = !!w.enabled;
+  document.getElementById('wLoc').value = w.location || '';
+  document.getElementById('wLat').value = w.latitude || 0;
+  document.getElementById('wLon').value = w.longitude || 0;
+  document.getElementById('wUnits').value = w.units || 'c';
+  document.getElementById('wRefresh').value = w.refresh_mins || 15;
+}
+
+function addCalFeed() {
+  cfg.calendar = cfg.calendar || { enabled: true, refresh_mins: 15, feeds: [] };
+  cfg.calendar.feeds = cfg.calendar.feeds || [];
+  cfg.calendar.feeds.push({ name: 'Personal', url: '', color: '#38bdf8' });
+  renderFeeds();
+}
+
+async function lookupCity() {
+  const q = document.getElementById('wLoc').value.trim();
+  if (!q) return toast('Enter a city name first', true);
+  const res = await fetch('/api/weather/geocode?q=' + encodeURIComponent(q));
+  const data = await res.json();
+  if (!res.ok) return toast(data.error || 'Lookup failed', true);
+  document.getElementById('wLoc').value = data.name;
+  document.getElementById('wLat').value = data.latitude.toFixed(4);
+  document.getElementById('wLon').value = data.longitude.toFixed(4);
+  document.getElementById('wEnabled').checked = true;
+  toast(`Found ${data.name}, ${data.country}`);
+}
+
+async function saveFeeds() {
+  cfg.calendar = cfg.calendar || { feeds: [] };
+  cfg.calendar.enabled = document.getElementById('calEnabled').checked;
+  cfg.calendar.start_on_monday = document.getElementById('calMon').checked;
+  cfg.calendar.refresh_mins = Number(document.getElementById('calRefresh').value) || 15;
+  cfg.weather = {
+    enabled: document.getElementById('wEnabled').checked,
+    location: document.getElementById('wLoc').value.trim(),
+    latitude: Number(document.getElementById('wLat').value) || 0,
+    longitude: Number(document.getElementById('wLon').value) || 0,
+    units: document.getElementById('wUnits').value,
+    refresh_mins: Number(document.getElementById('wRefresh').value) || 15
+  };
+  await saveConfig();
+}
+
 function renderRules() {
   const tb = document.getElementById('rulesBody');
   tb.innerHTML = '';
@@ -590,6 +703,18 @@ async function refreshState() {
     document.getElementById('connDot').className = 'dot' + (d.connected ? ' on' : '');
     document.getElementById('connText').textContent = d.connected ? `${d.model} · ${d.power_state} (${d.brightness}%)` : 'Waiting for Stream Deck...';
     document.getElementById('sysStats').textContent = `CPU ${(d.cpu_percent||0).toFixed(0)}% · TMP ${(d.cpu_temp_c||0).toFixed(0)}C · MEM ${(d.mem_percent||0).toFixed(0)}%`;
+
+    const f = st.feeds || {};
+    const calEl = document.getElementById('calStatus');
+    if (calEl) {
+      calEl.textContent = f.calendar_err ? ('Error: ' + f.calendar_err) : (f.calendar_updated ? `${f.calendar_events} events synced` : 'Not synced');
+    }
+    const wEl = document.getElementById('weatherStatus');
+    if (wEl) {
+      if (f.weather_err) wEl.textContent = 'Error: ' + f.weather_err;
+      else if (f.weather) wEl.textContent = `${f.weather.location || ''} ${f.weather.temp.toFixed(0)}°${f.weather.unit} · ${f.weather.condition}`;
+      else wEl.textContent = 'Not synced';
+    }
 
     const tb = document.getElementById('statusBody');
     tb.innerHTML = '';
