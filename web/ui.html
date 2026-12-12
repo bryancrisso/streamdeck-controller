@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PiDeck Controller</title>
+<style>
+  :root {
+    --bg: #0f131a; --card: #19202c; --card2: #222b3a; --border: #2f3b50;
+    --text: #e8eef8; --muted: #93a3bc; --accent: #38bdf8;
+    --ok: #34d399; --warn: #fbbf24; --err: #f43f5e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; background: var(--card); border-bottom: 1px solid var(--border); }
+  header h1 { margin: 0; font-size: 18px; letter-spacing: 0.4px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--card2); border: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--err); }
+  .dot.on { background: var(--ok); }
+  nav { display: flex; gap: 6px; padding: 10px 20px; background: var(--card); border-bottom: 1px solid var(--border); overflow-x: auto; }
+  nav button { background: transparent; color: var(--muted); border: 1px solid transparent; padding: 7px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; }
+  nav button.active { background: var(--card2); color: var(--accent); border-color: var(--border); }
+  main { max-width: 1000px; margin: 18px auto; padding: 0 16px 40px; }
+  section { display: none; }
+  section.active { display: block; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button.btn { background: var(--accent); color: #081018; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 700; cursor: pointer; }
+  button.btn.sec { background: var(--card2); color: var(--text); border: 1px solid var(--border); }
+  button.btn.danger { background: var(--err); color: #fff; }
+  button.btn.warn { background: var(--warn); color: #111; }
+  input, select, textarea { background: #101620; color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 7px 10px; font-size: 13px; }
+  label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+  .deck-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; max-width: 560px; margin: 12px 0; }
+  .cell { min-height: 76px; border-radius: 10px; background: var(--card2); border: 1px dashed var(--border); padding: 8px; cursor: pointer; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; font-size: 12px; }
+  .cell.filled { border-style: solid; border-color: var(--accent); background: #1d2a3d; }
+  .cell small { color: var(--muted); font-size: 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 8px; text-align: left; border-bottom: 1px solid var(--border); }
+  .lvl-ok { color: var(--ok); font-weight: 700; }
+  .lvl-info { color: var(--accent); font-weight: 700; }
+  .lvl-warn { color: var(--warn); font-weight: 700; }
+  .lvl-error { color: var(--err); font-weight: 700; }
+  pre { background: #0c1017; padding: 10px; border-radius: 8px; overflow-x: auto; font-size: 12px; border: 1px solid var(--border); }
+  #toast { position: fixed; bottom: 16px; right: 16px; padding: 10px 14px; border-radius: 8px; background: var(--card2); border: 1px solid var(--accent); display: none; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>PiDeck Controller</h1>
+  <div class="row">
+    <span class="pill"><span id="connDot" class="dot"></span><span id="connText">Connecting...</span></span>
+    <span class="pill" id="sysStats">CPU --% · TMP --C · MEM --%</span>
+    <button class="btn sec" onclick="powerAction('wake')">Wake</button>
+    <button class="btn sec" onclick="powerAction('dim')">Dim</button>
+    <button class="btn sec" onclick="powerAction('sleep')">Sleep</button>
+  </div>
+</header>
+
+<nav>
+  <button class="active" onclick="showTab('layout', this)">Layout (5×3)</button>
+  <button onclick="showTab('alarms', this)">Alarms</button>
+  <button onclick="showTab('statuses', this)">Push Statuses & Rules</button>
+  <button onclick="showTab('night', this)">Night & Power</button>
+  <button onclick="showTab('raw', this)">Raw JSON</button>
+</nav>
+
+<main>
+  <section id="tab-layout" class="active">
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <div class="row">
+          <select id="pageSelect" onchange="renderGrid()"></select>
+          <button class="btn sec" onclick="addPage()">+ Page</button>
+          <button class="btn danger" onclick="deletePage()">Delete Page</button>
+        </div>
+        <button class="btn" onclick="saveConfig()">Save & Hot-Reload Deck</button>
+      </div>
+      <div id="deckGrid" class="deck-grid"></div>
+      <div id="widgetEditor" class="card" style="background:#121822; margin-top:12px;">
+        <div class="row">
+          <label>Type<select id="wType">
+            <option>clock</option><option>status_list</option><option>status</option>
+            <option>cpu</option><option>mem</option><option>timer</option>
+            <option>alarm_toggle</option><option>alarm_stepper</option><option>brightness</option>
+            <option>sleep</option><option>dim</option><option>media</option>
+            <option>calendar</option><option>nav</option><option>command</option>
+          </select></label>
+          <label>Col<input id="wCol" type="number" min="0" max="4" value="0" style="width:62px"></label>
+          <label>Row<input id="wRow" type="number" min="0" max="2" value="0" style="width:62px"></label>
+          <label>W<input id="wW" type="number" min="1" max="5" value="1" style="width:62px"></label>
+          <label>H<input id="wH" type="number" min="1" max="3" value="1" style="width:62px"></label>
+          <label>Label<input id="wLabel" placeholder="Optional" style="width:120px"></label>
+          <label>Status ID<input id="wStatusID" placeholder="for status" style="width:120px"></label>
+          <label>Command / Dur / Nav<input id="wExtra" placeholder="cmd / 5m / next" style="width:160px"></label>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn" onclick="applyWidgetEdit()">Place / Update Widget</button>
+          <button class="btn danger" onclick="removeWidgetAtCell()">Remove Widget</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-alarms">
+    <div class="card">
+      <div class="row" style="justify-content:space-between; margin-bottom:10px">
+        <strong>Configured Alarms</strong>
+        <div class="row">
+          <button class="btn warn" onclick="postJSON('/api/alarms/test', {})">Test Alarm</button>
+          <button class="btn sec" onclick="postJSON('/api/alarms/snooze', {})">Snooze</button>
+          <button class="btn danger" onclick="postJSON('/api/alarms/stop', {})">Stop</button>
+          <button class="btn" onclick="addAlarm()">+ Add Alarm</button>
+          <button class="btn" onclick="saveConfig()">Save</button>
+        </div>
+      </div>
+      <table>
+        <thead><tr><th>Enabled</th><th>Time</th><th>Label</th><th>Days (csv)</th><th>Snooze (m)</th><th>Sunrise (s)</th><th></th></tr></thead>
+        <tbody id="alarmsBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="tab-statuses">
+    <div class="card">
+      <div class="row" style="justify-content:space-between; margin-bottom:8px">
+        <strong>Live Pushed Statuses</strong>
+        <button class="btn sec" onclick="refreshState()">Refresh</button>
+      </div>
+      <table>
+        <thead><tr><th>ID</th><th>Label</th><th>Value</th><th>Level</th><th>Stale</th><th>Expires</th><th></th></tr></thead>
+        <tbody id="statusBody"></tbody>
+      </table>
+      <div class="row" style="margin-top:12px">
+        <input id="pID" placeholder="id (e.g. backup)" style="width:130px">
+        <input id="pLabel" placeholder="LABEL" style="width:110px">
+        <input id="pValue" placeholder="OK / 42%" style="width:110px">
+        <select id="pLevel"><option>ok</option><option>info</option><option>warn</option><option>error</option></select>
+        <input id="pTTL" placeholder="ttl (e.g. 1h)" style="width:110px">
+        <button class="btn" onclick="pushTestStatus()">Test Push</button>
+      </div>
+      <pre id="curlExample"></pre>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between; margin-bottom:8px">
+        <strong>Status Routing Rules (exact ID or <code>*</code>)</strong>
+        <div class="row">
+          <button class="btn sec" onclick="addRule()">+ Add Rule</button>
+          <button class="btn" onclick="saveConfig()">Save Rules</button>
+        </div>
+      </div>
+      <table>
+        <thead><tr><th>ID</th><th>Wake Levels</th><th>Alert Levels</th><th>Chime</th><th>On Expire</th><th>Tap Dismiss</th><th>Tap Command</th><th></th></tr></thead>
+        <tbody id="rulesBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="tab-night">
+    <div class="card">
+      <div class="row" style="justify-content:space-between; margin-bottom:10px">
+        <strong>Day / Night Schedule & Hardware</strong>
+        <button class="btn" onclick="saveNight()">Save & Apply</button>
+      </div>
+      <div class="row">
+        <label>Enabled<input id="nEnabled" type="checkbox"></label>
+        <label>Night Start<input id="nStart" placeholder="22:30" style="width:90px"></label>
+        <label>Night End<input id="nEnd" placeholder="07:00" style="width:90px"></label>
+        <label>Day Brt %<input id="nDayBrt" type="number" min="0" max="100" style="width:80px"></label>
+        <label>Night Brt %<input id="nNightBrt" type="number" min="0" max="100" style="width:80px"></label>
+        <label>Night Dim After<input id="nDimAfter" placeholder="20s" style="width:90px"></label>
+        <label>Night Sleep After<input id="nSleepAfter" placeholder="2m" style="width:90px"></label>
+        <label>Debounce ms<input id="nDebounce" type="number" min="0" max="500" style="width:85px"></label>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-raw">
+    <div class="card">
+      <div class="row" style="justify-content:space-between; margin-bottom:10px">
+        <strong>Raw config.json</strong>
+        <button class="btn" onclick="saveRawJSON()">Validate & Save JSON</button>
+      </div>
+      <textarea id="rawJson" rows="24" style="width:100%; font-family:monospace"></textarea>
+    </div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+let cfg = null;
+
+function toast(msg, isErr) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.borderColor = isErr ? 'var(--err)' : 'var(--accent)';
+  el.style.display = 'block';
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.style.display = 'none', 2600);
+}
+
+function showTab(name, btn) {
+  document.querySelectorAll('section').forEach(s => s.classList.remove('active'));
+  document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+  document.getElementById('tab-' + name).classList.add('active');
+  if (btn) btn.classList.add('active');
+  if (name === 'raw' && cfg) document.getElementById('rawJson').value = JSON.stringify(cfg, null, 2);
+}
+
+async function postJSON(url, body) {
+  const res = await fetch(url, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) toast(data.error || 'Request failed', true);
+  else { toast('Done'); refreshState(); }
+  return data;
+}
+
+async function powerAction(act) { await postJSON('/api/power/' + act, {}); }
+
+async function loadConfig() {
+  const res = await fetch('/api/config');
+  cfg = await res.json();
+  renderAll();
+}
+
+async function saveConfig() {
+  const res = await fetch('/api/config', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(cfg) });
+  const data = await res.json();
+  if (!res.ok) return toast(data.error || 'Validation failed', true);
+  cfg = data;
+  renderAll();
+  toast('Saved & reloaded Stream Deck');
+}
+
+async function saveRawJSON() {
+  try {
+    cfg = JSON.parse(document.getElementById('rawJson').value);
+    await saveConfig();
+  } catch (e) { toast('Invalid JSON: ' + e.message, true); }
+}
+
+function renderAll() {
+  const sel = document.getElementById('pageSelect');
+  const prev = sel.value;
+  sel.innerHTML = '';
+  cfg.pages.forEach((p, idx) => {
+    const opt = document.createElement('option');
+    opt.value = idx; opt.textContent = p.name;
+    sel.appendChild(opt);
+  });
+  if (prev && prev < cfg.pages.length) sel.value = prev;
+  renderGrid();
+  renderAlarms();
+  renderRules();
+  renderNight();
+  document.getElementById('rawJson').value = JSON.stringify(cfg, null, 2);
+}
+
+function renderGrid() {
+  const p = cfg.pages[Number(document.getElementById('pageSelect').value) || 0];
+  const grid = document.getElementById('deckGrid');
+  grid.innerHTML = '';
+  const occupied = {};
+  (p.widgets || []).forEach((w, idx) => {
+    for (let r = w.row; r < w.row + (w.h || 1); r++)
+      for (let c = w.col; c < w.col + (w.w || 1); c++)
+        occupied[r + ',' + c] = { w, idx, origin: (r === w.row && c === w.col) };
+  });
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 5; c++) {
+      const hit = occupied[r + ',' + c];
+      if (hit && !hit.origin) continue;
+      const div = document.createElement('div');
+      div.className = 'cell' + (hit ? ' filled' : '');
+      if (hit) {
+        div.style.gridColumn = 'span ' + (hit.w.w || 1);
+        div.style.gridRow = 'span ' + (hit.w.h || 1);
+        div.innerHTML = '<strong>' + hit.w.type + '</strong><small>' + (hit.w.label || hit.w.status_id || hit.w.nav_action || '') + '</small>';
+        div.onclick = () => selectWidget(hit.w);
+      } else {
+        div.innerHTML = '<small>' + c + ',' + r + '</small>';
+        div.onclick = () => selectEmpty(c, r);
+      }
+      grid.appendChild(div);
+    }
+  }
+}
+
+function selectEmpty(c, r) {
+  document.getElementById('wCol').value = c;
+  document.getElementById('wRow').value = r;
+  document.getElementById('wW').value = 1;
+  document.getElementById('wH').value = 1;
+  document.getElementById('wLabel').value = '';
+  document.getElementById('wStatusID').value = '';
+  document.getElementById('wExtra').value = '';
+}
+
+function selectWidget(w) {
+  document.getElementById('wType').value = w.type;
+  document.getElementById('wCol').value = w.col;
+  document.getElementById('wRow').value = w.row;
+  document.getElementById('wW').value = w.w || 1;
+  document.getElementById('wH').value = w.h || 1;
+  document.getElementById('wLabel').value = w.label || '';
+  document.getElementById('wStatusID').value = w.status_id || '';
+  document.getElementById('wExtra').value = w.command || w.duration || w.nav_action || '';
+}
+
+function applyWidgetEdit() {
+  const p = cfg.pages[Number(document.getElementById('pageSelect').value) || 0];
+  const col = Number(document.getElementById('wCol').value);
+  const row = Number(document.getElementById('wRow').value);
+  const w = {
+    type: document.getElementById('wType').value,
+    col, row,
+    w: Number(document.getElementById('wW').value) || 1,
+    h: Number(document.getElementById('wH').value) || 1,
+    label: document.getElementById('wLabel').value.trim(),
+    status_id: document.getElementById('wStatusID').value.trim()
+  };
+  const extra = document.getElementById('wExtra').value.trim();
+  if (w.type === 'command') w.command = extra;
+  else if (w.type === 'timer') w.duration = extra;
+  else if (w.type === 'nav') w.nav_action = extra || 'next';
+  p.widgets = (p.widgets || []).filter(x => !(x.col < col + w.w && x.col + (x.w||1) > col && x.row < row + w.h && x.row + (x.h||1) > row));
+  p.widgets.push(w);
+  renderGrid();
+}
+
+function removeWidgetAtCell() {
+  const p = cfg.pages[Number(document.getElementById('pageSelect').value) || 0];
+  const col = Number(document.getElementById('wCol').value);
+  const row = Number(document.getElementById('wRow').value);
+  p.widgets = (p.widgets || []).filter(x => !(col >= x.col && col < x.col + (x.w||1) && row >= x.row && row < x.row + (x.h||1)));
+  renderGrid();
+}
+
+function addPage() {
+  const name = prompt('New page name:');
+  if (!name) return;
+  cfg.pages.push({ name: name.trim(), widgets: [{ type: 'nav', col: 0, row: 2, w: 1, h: 1, label: 'HOME', nav_action: 'home' }] });
+  renderAll();
+  document.getElementById('pageSelect').value = cfg.pages.length - 1;
+  renderGrid();
+}
+
+function deletePage() {
+  if (cfg.pages.length <= 1) return toast('At least one page required', true);
+  const idx = Number(document.getElementById('pageSelect').value) || 0;
+  cfg.pages.splice(idx, 1);
+  renderAll();
+}
+
+function renderAlarms() {
+  const tb = document.getElementById('alarmsBody');
+  tb.innerHTML = '';
+  (cfg.alarms || []).forEach((a, i) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><input type="checkbox" ${a.enabled ? 'checked' : ''} onchange="cfg.alarms[${i}].enabled=this.checked"></td>
+      <td><input value="${a.time}" style="width:74px" onchange="cfg.alarms[${i}].time=this.value"></td>
+      <td><input value="${a.label||''}" style="width:120px" onchange="cfg.alarms[${i}].label=this.value"></td>
+      <td><input value="${(a.days||[]).join(',')}" style="width:150px" onchange="cfg.alarms[${i}].days=this.value.split(',').map(s=>s.trim()).filter(Boolean)"></td>
+      <td><input type="number" value="${a.snooze_mins||9}" style="width:65px" onchange="cfg.alarms[${i}].snooze_mins=Number(this.value)"></td>
+      <td><input type="number" value="${a.sunrise_sec||0}" style="width:65px" onchange="cfg.alarms[${i}].sunrise_sec=Number(this.value)"></td>
+      <td><button class="btn danger" onclick="cfg.alarms.splice(${i},1);renderAlarms()">X</button></td>`;
+    tb.appendChild(tr);
+  });
+}
+
+function addAlarm() {
+  cfg.alarms = cfg.alarms || [];
+  cfg.alarms.push({ id: 'alarm-' + (cfg.alarms.length + 1), label: 'ALARM', time: '07:30', enabled: true, days: [], snooze_mins: 9, sunrise_sec: 60 });
+  renderAlarms();
+}
+
+function renderRules() {
+  const tb = document.getElementById('rulesBody');
+  tb.innerHTML = '';
+  (cfg.status_rules || []).forEach((r, i) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><input value="${r.id}" style="width:90px" onchange="cfg.status_rules[${i}].id=this.value"></td>
+      <td><input value="${(r.wake_on_levels||[]).join(',')}" style="width:105px" onchange="cfg.status_rules[${i}].wake_on_levels=this.value.split(',').map(s=>s.trim()).filter(Boolean)"></td>
+      <td><input value="${(r.alert_on_levels||[]).join(',')}" style="width:105px" onchange="cfg.status_rules[${i}].alert_on_levels=this.value.split(',').map(s=>s.trim()).filter(Boolean)"></td>
+      <td><input type="checkbox" ${r.chime_on_alert ? 'checked' : ''} onchange="cfg.status_rules[${i}].chime_on_alert=this.checked"></td>
+      <td><select onchange="cfg.status_rules[${i}].on_expire=this.value">
+        <option ${r.on_expire==='stale'?'selected':''}>stale</option>
+        <option ${r.on_expire==='hide'?'selected':''}>hide</option>
+        <option ${r.on_expire==='warn'?'selected':''}>warn</option>
+      </select></td>
+      <td><input type="checkbox" ${r.tap_dismiss ? 'checked' : ''} onchange="cfg.status_rules[${i}].tap_dismiss=this.checked"></td>
+      <td><input value="${r.tap_command||''}" style="width:130px" onchange="cfg.status_rules[${i}].tap_command=this.value"></td>
+      <td><button class="btn danger" onclick="cfg.status_rules.splice(${i},1);renderRules()">X</button></td>`;
+    tb.appendChild(tr);
+  });
+}
+
+function addRule() {
+  cfg.status_rules = cfg.status_rules || [];
+  cfg.status_rules.push({ id: 'backup', wake_on_levels: ['warn','error'], alert_on_levels: ['error'], chime_on_alert: false, on_expire: 'stale', tap_dismiss: true });
+  renderRules();
+}
+
+function renderNight() {
+  const n = cfg.night_schedule;
+  document.getElementById('nEnabled').checked = !!n.enabled;
+  document.getElementById('nStart').value = n.start || '22:30';
+  document.getElementById('nEnd').value = n.end || '07:00';
+  document.getElementById('nDayBrt').value = n.day_brightness;
+  document.getElementById('nNightBrt').value = n.night_brightness;
+  document.getElementById('nDimAfter').value = n.night_dim_after || '';
+  document.getElementById('nSleepAfter').value = n.night_sleep_after || '';
+  document.getElementById('nDebounce').value = cfg.debounce_ms || 0;
+}
+
+async function saveNight() {
+  cfg.night_schedule.enabled = document.getElementById('nEnabled').checked;
+  cfg.night_schedule.start = document.getElementById('nStart').value.trim();
+  cfg.night_schedule.end = document.getElementById('nEnd').value.trim();
+  cfg.night_schedule.day_brightness = Number(document.getElementById('nDayBrt').value);
+  cfg.night_schedule.night_brightness = Number(document.getElementById('nNightBrt').value);
+  cfg.night_schedule.night_dim_after = document.getElementById('nDimAfter').value.trim();
+  cfg.night_schedule.night_sleep_after = document.getElementById('nSleepAfter').value.trim();
+  cfg.debounce_ms = Number(document.getElementById('nDebounce').value);
+  await saveConfig();
+}
+
+async function pushTestStatus() {
+  await postJSON('/api/status', {
+    id: document.getElementById('pID').value.trim() || 'demo',
+    label: document.getElementById('pLabel').value.trim(),
+    value: document.getElementById('pValue').value.trim() || 'OK',
+    level: document.getElementById('pLevel').value,
+    ttl: document.getElementById('pTTL').value.trim()
+  });
+}
+
+async function deleteStatus(id) {
+  await fetch('/api/status/' + encodeURIComponent(id), { method: 'DELETE' });
+  refreshState();
+}
+
+async function refreshState() {
+  try {
+    const res = await fetch('/api/state');
+    const st = await res.json();
+    const d = st.deck || {};
+    document.getElementById('connDot').className = 'dot' + (d.connected ? ' on' : '');
+    document.getElementById('connText').textContent = d.connected ? `${d.model} · ${d.power_state} (${d.brightness}%)` : 'Waiting for Stream Deck...';
+    document.getElementById('sysStats').textContent = `CPU ${(d.cpu_percent||0).toFixed(0)}% · TMP ${(d.cpu_temp_c||0).toFixed(0)}C · MEM ${(d.mem_percent||0).toFixed(0)}%`;
+
+    const tb = document.getElementById('statusBody');
+    tb.innerHTML = '';
+    (st.statuses || []).forEach(s => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td><code>${s.id}</code></td><td>${s.label}</td><td>${s.value}</td>
+        <td class="lvl-${s.level}">${s.level}</td><td>${s.stale ? 'YES' : 'no'}</td>
+        <td>${s.expires_at ? new Date(s.expires_at).toLocaleTimeString() : 'never'}</td>
+        <td><button class="btn sec" onclick="deleteStatus('${s.id}')">Clear</button></td>`;
+      tb.appendChild(tr);
+    });
+    if ((st.statuses || []).length === 0) {
+      tb.innerHTML = '<tr><td colspan="7" style="color:var(--muted)">No active pushed statuses yet.</td></tr>';
+    }
+  } catch (e) {}
+}
+
+document.getElementById('curlExample').textContent =
+  `curl -X POST ${location.origin}/api/status -H 'Content-Type: application/json' \\\n  -d '{"id":"backup","label":"BACKUP","value":"OK","level":"ok","ttl":"24h"}'`;
+
+loadConfig();
+refreshState();
+setInterval(refreshState, 3000);
+</script>
+</body>
+</html>

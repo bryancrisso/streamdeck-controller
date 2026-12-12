@@ -1,0 +1,456 @@
+package main
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"log"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+
+	"streamdeck/config"
+	"streamdeck/statusapi"
+	"streamdeck/ui"
+)
+
+type statusSlotWidget struct {
+	mu       sync.RWMutex
+	store    *statusapi.Store
+	statusID string
+	fallback string
+	font     ui.Font
+	valFont  ui.Font
+	pressed  bool
+}
+
+func (w *statusSlotWidget) Render(ctx ui.RenderContext, rect ui.Rect, tiles []*image.RGBA) {
+	if len(tiles) == 0 {
+		return
+	}
+	w.mu.RLock()
+	pressed := w.pressed
+	w.mu.RUnlock()
+
+	st, ok := w.store.Get(ctx.Now, w.statusID)
+	if !ok {
+		drawStatusCard(tiles[0], ctx.Theme, pressed, w.fallback, "--", "muted", false, w.font, w.valFont)
+		return
+	}
+	drawStatusCard(tiles[0], ctx.Theme, pressed, st.Label, st.Value, st.Level, st.Stale, w.font, w.valFont)
+}
+
+func (w *statusSlotWidget) HandleGesture(ev ui.GestureEvent, localCol, localRow int) {
+	w.mu.Lock()
+	switch ev.Kind {
+	case ui.GesturePress:
+		w.pressed = true
+		w.mu.Unlock()
+		return
+	case ui.GestureRelease:
+		w.pressed = false
+		w.mu.Unlock()
+		return
+	case ui.GestureTap:
+		w.mu.Unlock()
+	default:
+		w.mu.Unlock()
+		return
+	}
+	handleStatusTap(w.store, w.statusID)
+}
+
+type statusListWidget struct {
+	mu         sync.RWMutex
+	store      *statusapi.Store
+	font       ui.Font
+	valFont    ui.Font
+	pressedCol int
+	lastIDs    []string
+}
+
+func (w *statusListWidget) Render(ctx ui.RenderContext, rect ui.Rect, tiles []*image.RGBA) {
+	if len(tiles) == 0 {
+		return
+	}
+	list := w.store.List(ctx.Now)
+
+	w.mu.Lock()
+	pressedCol := w.pressedCol
+	w.lastIDs = make([]string, len(tiles))
+	for i := range tiles {
+		if i < len(list) {
+			w.lastIDs[i] = list[i].ID
+		}
+	}
+	w.mu.Unlock()
+
+	for i, tile := range tiles {
+		if i < len(list) {
+			st := list[i]
+			drawStatusCard(tile, ctx.Theme, pressedCol == i, st.Label, st.Value, st.Level, st.Stale, w.font, w.valFont)
+			continue
+		}
+		label := ""
+		val := ""
+		if i == 0 && len(list) == 0 {
+			label = "STATUS"
+			val = "IDLE"
+		}
+		drawStatusCard(tile, ctx.Theme, pressedCol == i, label, val, "muted", false, w.font, w.valFont)
+	}
+}
+
+func (w *statusListWidget) HandleGesture(ev ui.GestureEvent, localCol, localRow int) {
+	w.mu.Lock()
+	switch ev.Kind {
+	case ui.GesturePress:
+		w.pressedCol = localCol
+		w.mu.Unlock()
+		return
+	case ui.GestureRelease:
+		w.pressedCol = -1
+		w.mu.Unlock()
+		return
+	case ui.GestureTap:
+		var id string
+		if localCol >= 0 && localCol < len(w.lastIDs) {
+			id = w.lastIDs[localCol]
+		}
+		w.mu.Unlock()
+		if id != "" {
+			handleStatusTap(w.store, id)
+		}
+	default:
+		w.mu.Unlock()
+	}
+}
+
+func handleStatusTap(store *statusapi.Store, id string) {
+	rule := store.RuleFor(id)
+	if rule.TapCommand != "" {
+		runShellAsync(rule.TapCommand)
+	}
+	if rule.TapDismiss {
+		store.Delete(id)
+	}
+}
+
+func drawStatusCard(tile *image.RGBA, theme ui.Theme, pressed bool, label, value, level string, stale bool, f, vf ui.Font) {
+	b := tile.Bounds().Inset(2)
+	bg := theme.Surface
+	if pressed {
+		bg = theme.SurfacePressed
+	}
+	accent := levelColor(theme, level, stale)
+	ui.FillRoundedRect(tile, b, 10, bg)
+	ui.StrokeRoundedRect(tile, b, 10, 1, accent)
+
+	if label != "" {
+		ui.DrawTextCentered(tile, image.Rect(b.Min.X+4, b.Min.Y+8, b.Max.X-4, b.Min.Y+24), f, label, theme.TextMuted)
+	}
+	if value != "" {
+		valCol := theme.Text
+		if stale || level == "muted" {
+			valCol = theme.TextMuted
+		}
+		ui.DrawTextCentered(tile, image.Rect(b.Min.X+4, b.Min.Y+24, b.Max.X-4, b.Max.Y-14), vf, value, valCol)
+	}
+	bar := image.Rect(b.Min.X+10, b.Max.Y-9, b.Max.X-10, b.Max.Y-5)
+	ui.FillRoundedRect(tile, bar, 2, accent)
+}
+
+func levelColor(theme ui.Theme, level string, stale bool) color.RGBA {
+	if stale {
+		return theme.TextMuted
+	}
+	switch strings.ToLower(level) {
+	case "ok":
+		return theme.Success
+	case "info":
+		return theme.Accent
+	case "warn":
+		return theme.Warning
+	case "error":
+		return theme.Danger
+	default:
+		return theme.Border
+	}
+}
+
+func runShellAsync(cmdline string) {
+	cmdline = strings.TrimSpace(cmdline)
+	if cmdline == "" {
+		return
+	}
+	go func() {
+		cmd := exec.Command("sh", "-c", cmdline)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			log.Printf("[cmd] %q failed: %v (%s)", cmdline, err, strings.TrimSpace(string(out)))
+		}
+	}()
+}
+
+func (d *daemon) buildPages(cfg config.Config) ([]*ui.Page, error) {
+	var (
+		builtPages []*ui.Page
+		clocks     []*ui.DigitalClock
+		cpuGauges  []*ui.MetricGauge
+		memGauges  []*ui.MetricGauge
+	)
+
+	for _, pc := range cfg.Pages {
+		page := ui.NewPage(pc.Name, 5, 3)
+		for _, wc := range pc.Widgets {
+			w := d.buildWidget(cfg, wc, &clocks, &cpuGauges, &memGauges)
+			if w == nil {
+				continue
+			}
+			rect := ui.Rect{Col: wc.Col, Row: wc.Row, W: wc.W, H: wc.H}
+			if err := page.Add(rect, w); err != nil {
+				return nil, err
+			}
+		}
+		builtPages = append(builtPages, page)
+	}
+
+	d.widgetsMu.Lock()
+	d.clocks = clocks
+	d.cpuGauges = cpuGauges
+	d.memGauges = memGauges
+	d.widgetsMu.Unlock()
+
+	d.syncClockSubLabels(time.Now())
+	d.pushLatestStatsToGauges()
+
+	return builtPages, nil
+}
+
+func (d *daemon) buildWidget(cfg config.Config, wc config.WidgetConfig, clocks *[]*ui.DigitalClock, cpuGauges, memGauges *[]*ui.MetricGauge) ui.Widget {
+	switch wc.Type {
+	case "clock":
+		use24 := true
+		if wc.Use24Hour != nil {
+			use24 = *wc.Use24Hour
+		}
+		clk := ui.NewDigitalClock(use24)
+		clk.LabelFont = d.fonts.regSmall
+		clk.SetSubLabel(d.alarms.NextAlarmSummary(time.Now()))
+		*clocks = append(*clocks, clk)
+		return clk
+
+	case "timer":
+		dur, err := config.ParseOptionalDuration(wc.Duration)
+		if err != nil || dur <= 0 {
+			dur = 5 * time.Minute
+		}
+		label := wc.Label
+		if label == "" {
+			label = "TIMER"
+		}
+		tmr := ui.NewCountdownTimer(label, dur, func() {
+			d.TriggerAlert(label, "DONE", true)
+		})
+		tmr.Font = d.fonts.boldSmall
+		return tmr
+
+	case "cpu":
+		label := wc.Label
+		if label == "" {
+			label = "CPU"
+		}
+		g := ui.NewMetricGauge(label, "%", 0, 100, ui.GaugeSparkline)
+		g.WarnAt = 70
+		g.DangerAt = 90
+		g.Font = d.fonts.regSmall
+		g.OnTap = func() {
+			d.toggleCPUGaugeMode()
+		}
+		*cpuGauges = append(*cpuGauges, g)
+		return g
+
+	case "mem":
+		label := wc.Label
+		if label == "" {
+			label = "MEM"
+		}
+		g := ui.NewMetricGauge(label, "%", 0, 100, ui.GaugeRing)
+		g.WarnAt = 75
+		g.DangerAt = 90
+		g.Font = d.fonts.regSmall
+		*memGauges = append(*memGauges, g)
+		return g
+
+	case "alarm_toggle":
+		label := wc.Label
+		if label == "" {
+			label = "ALARM"
+		}
+		initial := false
+		for _, a := range cfg.Alarms {
+			if a.Enabled {
+				initial = true
+				break
+			}
+		}
+		tog := ui.NewToggleButton(label, initial, func(on bool) {
+			d.togglePrimaryAlarm(on)
+		})
+		tog.OnIcon = ui.IconBell
+		tog.OffIcon = ui.IconBellOff
+		tog.Font = d.fonts.regSmall
+		return tog
+
+	case "alarm_stepper":
+		label := wc.Label
+		if label == "" {
+			label = "ALARM"
+		}
+		initMins := 7 * 60
+		if len(cfg.Alarms) > 0 {
+			if h, m, err := config.ParseHHMM(cfg.Alarms[0].Time); err == nil {
+				initMins = h*60 + m
+			}
+		}
+		fmtTime := func(v int) string { return fmt.Sprintf("%02d:%02d", v/60, v%60) }
+		stp := ui.NewStepper(label, initMins, 0, 24*60-1, 5, func(v int) {
+			d.updatePrimaryAlarmTime(fmtTime(v))
+		})
+		stp.Wrap = true
+		stp.Font = d.fonts.regSmall
+		stp.ValueFont = d.fonts.boldVal
+		stp.FormatFunc = fmtTime
+		return stp
+
+	case "brightness":
+		label := wc.Label
+		if label == "" {
+			label = "BRT"
+		}
+		g := ui.NewMetricGauge(label, "%", 0, 100, ui.GaugeBar)
+		g.Font = d.fonts.regSmall
+		g.ValueFont = d.fonts.boldVal
+		g.SetValue(float64(cfg.NightSchedule.DayBrightness))
+		g.OnStep = func(delta int) {
+			val := d.stepBrightness(delta * 10)
+			g.SetValue(float64(val))
+		}
+		return g
+
+	case "sleep":
+		label := wc.Label
+		if label == "" {
+			label = "SLEEP"
+		}
+		return &ui.ActionButton{
+			Icon:  ui.IconMoon,
+			Label: label,
+			Font:  d.fonts.regSmall,
+			OnTap: func() { _ = d.SetPower("sleep") },
+		}
+
+	case "dim":
+		label := wc.Label
+		if label == "" {
+			label = "DIM"
+		}
+		return &ui.ActionButton{
+			Icon:  ui.IconSun,
+			Label: label,
+			Font:  d.fonts.regSmall,
+			OnTap: func() {
+				if d.DeckState().PowerState == "dimmed" {
+					_ = d.SetPower("wake")
+				} else {
+					_ = d.SetPower("dim")
+				}
+			},
+		}
+
+	case "media":
+		ms := ui.NewMediaStrip()
+		ms.Font = d.fonts.regSmall
+		ms.OnPrev = func() { runShellAsync("playerctl previous") }
+		ms.OnPlayPause = func(bool) { runShellAsync("playerctl play-pause") }
+		ms.OnNext = func() { runShellAsync("playerctl next") }
+		ms.OnVolumeDelta = func(delta int) {
+			if delta > 0 {
+				runShellAsync("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+ || amixer -q sset Master 5%+")
+			} else {
+				runShellAsync("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- || amixer -q sset Master 5%-")
+			}
+		}
+		ms.OnMuteToggle = func(bool) {
+			runShellAsync("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle || amixer -q sset Master toggle")
+		}
+		return ms
+
+	case "calendar":
+		cal := ui.NewWeekCalendar()
+		cal.Font = d.fonts.regSmall
+		cal.TitleFont = d.fonts.boldSmall
+		return cal
+
+	case "nav":
+		act := ui.NavNext
+		switch strings.ToLower(wc.NavAction) {
+		case "prev":
+			act = ui.NavPrev
+		case "home":
+			act = ui.NavHome
+		case "back":
+			act = ui.NavBack
+		case "switch":
+			act = ui.NavSwitch
+		}
+		return &ui.NavButton{
+			Action:     act,
+			TargetPage: wc.TargetPage,
+			Pages:      d.pages,
+			Label:      wc.Label,
+			Font:       d.fonts.regSmall,
+			ShowDots:   true,
+		}
+
+	case "status":
+		fallback := wc.Label
+		if fallback == "" {
+			fallback = strings.ToUpper(wc.StatusID)
+		}
+		return &statusSlotWidget{
+			store:    d.statusStore,
+			statusID: wc.StatusID,
+			fallback: fallback,
+			font:     d.fonts.regSmall,
+			valFont:  d.fonts.boldSmall,
+		}
+
+	case "status_list", "status_banner":
+		return &statusListWidget{
+			store:      d.statusStore,
+			font:       d.fonts.regSmall,
+			valFont:    d.fonts.boldSmall,
+			pressedCol: -1,
+		}
+
+	case "command":
+		label := wc.Label
+		if label == "" {
+			label = "RUN"
+		}
+		cmd := wc.Command
+		return &ui.ActionButton{
+			Icon:  ui.IconPower,
+			Label: label,
+			Font:  d.fonts.regSmall,
+			OnTap: func() { runShellAsync(cmd) },
+		}
+
+	default:
+		return &ui.ActionButton{
+			Label: wc.Type,
+			Font:  d.fonts.regSmall,
+		}
+	}
+}

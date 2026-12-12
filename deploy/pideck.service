@@ -1,0 +1,18 @@
+[Unit]
+Description=PiDeck Stream Deck Alarm Clock & Dashboard Daemon
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=%i
+SupplementaryGroups=plugdev audio
+ExecStart=/usr/local/bin/pideck
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

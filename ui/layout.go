@@ -192,6 +192,42 @@ func (ps *PageStack) Register(p *Page) {
 	}
 }
 
+// ReplaceAll atomically replaces all registered pages while preserving the
+// active page name if it still exists (and preserving any active overlay).
+func (ps *PageStack) ReplaceAll(pages []*Page) {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+
+	prevTop := ""
+	if len(ps.stack) > 0 {
+		prevTop = ps.stack[len(ps.stack)-1]
+	}
+
+	ps.pages = make(map[string]*Page, len(pages))
+	ps.order = make([]string, 0, len(pages))
+	for _, p := range pages {
+		if p == nil {
+			continue
+		}
+		if _, exists := ps.pages[p.name]; !exists {
+			ps.order = append(ps.order, p.name)
+		}
+		ps.pages[p.name] = p
+	}
+
+	if prevTop != "" {
+		if _, ok := ps.pages[prevTop]; ok {
+			ps.stack = []string{prevTop}
+			return
+		}
+	}
+	if len(ps.order) > 0 {
+		ps.stack = []string{ps.order[0]}
+	} else {
+		ps.stack = nil
+	}
+}
+
 // SetRoot resets the navigation stack to the named page.
 func (ps *PageStack) SetRoot(name string) error {
 	ps.mu.Lock()

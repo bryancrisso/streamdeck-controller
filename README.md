@@ -93,6 +93,36 @@ go run ./cmd/uidemo
 go run ./cmd/uidemo -probe
 ```
 
+## Layer 3 Daemon (`cmd/pideck`)
+
+`pideck` is the headless Raspberry Pi / Libre Computer Solitude alarm clock & dashboard daemon:
+- **JSON config + embedded Web UI (`:8787`):** Edit the `5×3` page layout, alarms, night schedule, and status routing rules visually in your browser or directly in `~/.config/pideck/config.json` (hot-reloads immediately or on `SIGHUP`).
+- **Persistent Alarm Engine + Audio:** Multiple recurring alarms, snooze, sunrise brightness ramp, and looping alarm audio (`aplay`/`paplay`/`mpv` with built-in synthesized WAV chime).
+- **USB Hotplug & Reconnect:** Automatically waits for or reconnects to the Stream Deck if unplugged/replugged.
+- **Push-Status API for external scripts:**
+  ```bash
+  # Push a status with TTL expiry
+  curl -X POST http://127.0.0.1:8787/api/status \
+    -H 'Content-Type: application/json' \
+    -d '{"id":"backup","label":"BACKUP","value":"OK","level":"ok","ttl":"24h"}'
+
+  # Trigger a one-shot full-deck alert
+  curl -X POST http://127.0.0.1:8787/api/alert \
+    -H 'Content-Type: application/json' \
+    -d '{"title":"BUILD","subtitle":"FAILED","chime":true}'
+  ```
+
+### Deploying to ARM64 SBC (e.g. Libre Computer Solitude over Tailscale)
+
+```bash
+# One-time setup (udev rules + systemd template unit visible in Cockpit)
+make install-udev HOST=user@solitude
+make install-service HOST=user@solitude
+
+# Build linux/arm64 static binary & deploy
+make deploy HOST=user@solitude
+```
+
 ## Raspberry Pi Setup
 
 Install the `udev` rule on your Pi so a non-root user can access `/dev/hidraw*`:
