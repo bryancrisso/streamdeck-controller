@@ -1,17 +1,137 @@
 # streamdeck-controller
 
-Zero-dependency Layer 1 Go library for talking directly to an **Elgato Stream Deck MK.2** (`0fd9:0080`) over Linux `/dev/hidraw`, paired with a Layer 2 `ui` toolkit for dashboards and bedside alarm clocks.
+A self-contained Go stack for turning an **Elgato Stream Deck MK.2** (`0fd9:0080`) into a headless Linux / Raspberry Pi / Libre Computer Solitude bedside alarm clock and dashboard — with **zero CGo**, **zero external native libraries** (`libhidapi`/`libusb` not required), and an embedded Web Config UI.
 
-Layer 1 uses the Go standard library only (no CGo, no `libhidapi`, no `libusb`), and Layer 2 adds `golang.org/x/image` embedded Go fonts alongside built-in pixel and 7-segment fonts — still compiling to a single static binary for Raspberry Pi.
+## Architecture
 
-## Features
-- Sysfs `/sys/class/hidraw` device discovery (`Discover`, `Open`, `OpenFirst`)
-- Control feature reports: `Reset`, `SetBrightness`, `SetSleepTimeout`, `FirmwareVersion`, `SerialNumber`
-- Thread-safe key image uploads (`SetKeyImage`, `SetKeyJPEG`, `SetKeyColor`, `ClearKey`, `ClearAll`) with automatic resize, 180° hardware rotation, and baseline JPEG chunking
-- Context-cancellable key press/release event stream (`Events`, plus `EventsWithOptions` with optional configurable software debouncing)
+| Layer | Packages | What It Provides |
+| :--- | :--- | :--- |
+| **Layer 1 — Raw Driver** | `streamdeck`, `hidraw` | Direct Linux `/dev/hidraw` I/O, sysfs discovery, feature reports (brightness, reset, sleep, firmware, serial), 180° rotated baseline JPEG chunking, and optional per-key software debouncing (`leading` / `settle`). |
+| **Layer 2 — UI Toolkit** | `ui`, `sysstats` | FNV-1a dirty-key diffing renderer, `5×3` multi-key grid & page stack, dual fonts (built-in pixel & 7-segment + `golang.org/x/image` Go vector/TTF fonts), tap/long-press/repeat gestures, display power/night-sleep controller with wake-on-tap, live Linux CPU/temp/RAM stats, and 11 widgets. |
+| **Layer 3 — Daemon & Web UI** | `cmd/pideck`, `config`, `alarm`, `audio`, `statusapi`, `feeds`, `web` | Headless daemon with USB hotplug/reconnect, JSON config + hot-reload, multi-alarm scheduler with sunrise ramp & synthesized WAV chime, Google Calendar (`.ics`) & Open-Meteo weather sync, Push-Status HTTP API, and an embedded Web Config UI on port `80`. |
 
-## Quick Start
+---
 
+## Layer 3 Daemon (`cmd/pideck`)
+
+### Embedded Web Config UI (`http://<host>`)
+Served directly by the single `pideck` binary (port `80` via `CAP_NET_BIND_SERVICE` when installed with `systemd`, plus a **Cockpit ↗** header link to `:9090`):
+- **Layout (`5×3`):** Drag-and-drop widget palette, drag to move or swap same-size tiles, add/rename/reorder (`←`/`→`)/delete pages, pick custom icons & hex colors, and view a **Live Stream Deck Preview** where clicking any key simulates a tap.
+- **Alarms:** Multiple recurring weekday alarms, snooze duration, sunrise backlight ramp, and **Test / Snooze / Stop** controls.
+- **Calendar & Weather:**
+  - **Google Calendar:** Subscribe to one or more `.ics` feeds with per-feed colors (in Google Calendar → *Settings and sharing* → *Integrate calendar* → **Secret address in iCal format** for private calendars; supports all-day events, timezones, `EXDATE`, and `RRULE` recurrences).
+  - **Open-Meteo Weather:** Free, zero-API-key forecasts with built-in city geocoding lookup (`°C` or `°F`).
+- **Push Statuses & Rules:** Live table of pushed external statuses, **Test Push** form, and per-ID routing rules.
+- **Night & Power:** Automatic day/night brightness & auto-sleep schedule, debounce tuning, and manual Wake/Dim/Sleep buttons.
+- **Raw JSON:** Direct `~/.config/pideck/config.json` editor with validation and instant hot-reload (`SIGHUP` also reloads from disk).
+
+### Available Layout Widgets
+`clock`, `weather` (`1×1`/`2×1`), `calendar` (`5×2`), `cal_prev`, `cal_today`, `cal_next`, `cpu` (sparkline; tap toggles `%` ↔ `°C`), `mem` (ring), `timer`, `alarm_toggle`, `alarm_stepper` (24h `HH:MM`), `brightness` (`2×1` `-`/`+` bar), `sleep`, `dim`, `media` (`playerctl` + `wpctl`/`amixer`), `nav` (`next`/`prev`/`home`/`back`/`switch`), `status` (pinned ID), `status_list` (auto-filling strip), and `command` (runs a shell command on tap).
+
+---
+
+## Pushing Custom Statuses from External Scripts
+
+Any cron job, `systemd` timer, backup script, or remote host over Tailscale can push live status updates or alerts to `pideck` over HTTP JSON.
+
+### 1. Push or Update a Status (`POST /api/status`)
+
+```bash
+curl -X POST http://solitude/api/status \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "id": "backup",
+    "label": "BACKUP",
+    "value": "OK",
+    "level": "ok",
+    "ttl": "24h"
+  }'
+```
+
+| Field | Required | Description |
+| :--- | :---: | :--- |
+| `id` | Yes | Unique key for this status (re-pushing the same `id` updates it in place). |
+| `label` | No | Top caption on the tile (defaults to uppercased `id`). |
+| `value` | Yes | Short value shown in the center (e.g. `"OK"`, `"FAIL"`, `"92%"`). |
+| `level` | No | `"ok"` (green), `"info"` (cyan, default), `"warn"` (amber), or `"error"` (red). |
+| `ttl` | No | Go duration string (e.g. `"30m"`, `"24h"`). Omit or `"0"` for no expiry. |
+
+Example wrapper at the end of a backup script:
+```bash
+if restic backup /data; then
+  curl -sf -X POST http://solitude/api/status -H 'Content-Type: application/json' \
+    -d '{"id":"backup","label":"BACKUP","value":"OK","level":"ok","ttl":"26h"}'
+else
+  curl -sf -X POST http://solitude/api/status -H 'Content-Type: application/json' \
+    -d '{"id":"backup","label":"BACKUP","value":"FAIL","level":"error","ttl":"26h"}'
+fi
+```
+
+### 2. List or Clear Statuses
+```bash
+# List active statuses and rules
+curl http://solitude/api/status
+
+# Clear a specific status by ID
+curl -X DELETE http://solitude/api/status/backup
+```
+
+### 3. Trigger a One-Shot Full-Deck Alert (`POST /api/alert`)
+Wakes the display and shows the pulsing **SNOOZE / STOP** overlay (with optional alarm chime):
+```bash
+curl -X POST http://solitude/api/alert \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"BUILD","subtitle":"FAILED","chime":true}'
+```
+
+### 4. Displaying & Customizing Handling Rules
+- **On the Stream Deck:**
+  - Place a **`status_list`** widget (`1×1`–`5×1`) to automatically display active pushed statuses in order.
+  - Place a **`status`** widget (`1×1`) with `status_id` set (e.g. `"backup"`) to pin that specific status to a fixed tile.
+- **Per-ID Routing Rules** (configured in the Web UI under **Push Statuses & Rules** or in `config.json` under `status_rules`, matching exact `id` first and falling back to `"*"`):
+  - `wake_on_levels`: levels that wake a sleeping screen (default `["warn", "error"]`).
+  - `alert_on_levels`: levels that trigger the full-deck pulsing alert overlay (default `["error"]`).
+  - `chime_on_alert`: play the alarm chime when an alert triggers.
+  - `on_expire`: behavior after `ttl` elapses — `"stale"` (muted gray), `"hide"` (remove), or `"warn"` (escalate to amber).
+  - `tap_dismiss` / `tap_command`: dismiss the status and/or run a shell command when the tile is tapped on the Stream Deck.
+
+---
+
+## Deploying to an ARM64 SBC (Libre Computer Solitude / Raspberry Pi)
+
+Cross-compile locally on your workstation (no Go toolchain needed on the board) and deploy over SSH / Tailscale using the included [Makefile](Makefile) and [deploy/pideck.service](deploy/pideck.service):
+
+```bash
+# 1. One-time setup: udev permissions + systemd unit (visible in Cockpit → Services)
+make install-udev HOST=admin@solitude
+make install-service HOST=admin@solitude
+
+# 2. Build static linux/arm64 binary and deploy/restart
+make deploy HOST=admin@solitude
+```
+
+*(Unplug/replug the Stream Deck once or reboot after `install-udev` so `plugdev` group membership takes effect. Config persists at `~/.config/pideck/config.json` across deploys.)*
+
+For 32-bit Raspberry Pi OS, run `make build-armv7`.
+
+---
+
+## Local Development & Library Usage
+
+Run all tests (with race detector) and `go vet`:
+```bash
+make test
+```
+
+Run the standalone demos directly on a Linux workstation with a Stream Deck MK.2 connected:
+```bash
+go run ./cmd/demo -probe        # Layer 1 raw hardware smoke test
+go run ./cmd/demo -debounce 30ms # Layer 1 interactive key/color demo
+go run ./cmd/uidemo             # Layer 2 widget toolkit demo
+go run ./cmd/pideck -listen :8787 # Layer 3 daemon locally on non-privileged port
+```
+
+### Layer 1 Go Library Quick Start
 ```go
 deck, err := streamdeck.OpenFirst()
 if err != nil {
@@ -25,7 +145,12 @@ _ = deck.SetKeyColor(0, color.RGBA{R: 0, G: 180, B: 255, A: 255})
 ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 defer cancel()
 
-events, errs := deck.Events(ctx)
+events, errs := deck.EventsWithOptions(ctx, streamdeck.EventOptions{
+	Debounce: streamdeck.DebounceConfig{
+		Delay: 25 * time.Millisecond,
+		Mode:  streamdeck.DebounceLeading, // or streamdeck.DebounceSettle
+	},
+})
 for {
 	select {
 	case ev, ok := <-events:
@@ -39,106 +164,4 @@ for {
 		}
 	}
 }
-```
-
-## Demo CLI
-
-Run a quick hardware probe (prints device info, draws 15 numbered tiles, waits 1s, resets):
-
-```bash
-go run ./cmd/demo -probe
-```
-
-Run the interactive demo (logs key presses and highlights keys while held, `Ctrl+C` to reset & exit):
-
-```bash
-go run ./cmd/demo
-```
-
-Optionally enable software button debouncing (`leading` or `settle` mode):
-
-```bash
-go run ./cmd/demo -debounce 30ms -debounce-mode leading
-```
-
-## Software Debouncing
-
-`Events` performs zero buffering by default. To enable per-key debouncing, use `EventsWithOptions`:
-
-```go
-events, errs := deck.EventsWithOptions(ctx, streamdeck.EventOptions{
-	Debounce: streamdeck.DebounceConfig{
-		Delay: 30 * time.Millisecond,
-		Mode:  streamdeck.DebounceLeading, // or streamdeck.DebounceSettle
-	},
-})
-```
-
-You can also configure `PressDelay` and `ReleaseDelay` independently.
-
-## Layer 2 UI Toolkit (`ui`)
-
-The `ui` package builds a dashboard/alarm-clock runtime on top of Layer 1:
-- **Dirty-key diffing:** hashes each `72×72` RGBA tile and only uploads keys whose pixels changed.
-- **Multi-key layout & page stack:** `Page`, `PageStack` (navigation history + modal overlays).
-- **Dual font system:** built-in `PixelFont` + geometric `SevenSegFont`, plus `VectorFont` (`NewGoRegular`, `NewGoBold`, `NewGoMono`, `LoadOpenTypeFile`).
-- **Gestures & display power:** `RecognizeGestures` (tap, long-press, hold-to-repeat) and `PowerController` (`Active` / `Dimmed` / `Asleep`, brightness fading, wake-on-tap).
-- **Widgets:** `ActionButton`, `ToggleButton`, `NavButton`, `DigitalClock`, `TimerWidget`, `MetricGauge` (bar/ring/sparkline, plus optional 2×1 step buttons), `Stepper`, `AlertBanner`, `MediaStrip`, `StatusBanner` (segmented + scrolling marquee), `WeekCalendar` (`CalendarEvent`, Google Calendar–ready).
-
-Run the Layer 2 interactive demo:
-
-```bash
-go run ./cmd/uidemo
-# or non-interactive hardware probe:
-go run ./cmd/uidemo -probe
-```
-
-## Layer 3 Daemon (`cmd/pideck`)
-
-`pideck` is the headless Raspberry Pi / Libre Computer Solitude alarm clock & dashboard daemon:
-- **JSON config + embedded Web UI (`:80`):** Edit the `5×3` page layout, alarms, night schedule, and status routing rules visually in your browser or directly in `~/.config/pideck/config.json` (hot-reloads immediately or on `SIGHUP`), with a direct header link to Cockpit (`:9090`).
-- **Persistent Alarm Engine + Audio:** Multiple recurring alarms, snooze, sunrise brightness ramp, and looping alarm audio (`aplay`/`paplay`/`mpv` with built-in synthesized WAV chime).
-- **USB Hotplug & Reconnect:** Automatically waits for or reconnects to the Stream Deck if unplugged/replugged.
-- **Push-Status API for external scripts:**
-  ```bash
-  # Push a status with TTL expiry
-  curl -X POST http://solitude/api/status \
-    -H 'Content-Type: application/json' \
-    -d '{"id":"backup","label":"BACKUP","value":"OK","level":"ok","ttl":"24h"}'
-
-  # Trigger a one-shot full-deck alert
-  curl -X POST http://solitude/api/alert \
-    -H 'Content-Type: application/json' \
-    -d '{"title":"BUILD","subtitle":"FAILED","chime":true}'
-  ```
-
-### Deploying to ARM64 SBC (e.g. Libre Computer Solitude over Tailscale)
-
-```bash
-# One-time setup (udev rules + systemd template unit visible in Cockpit)
-make install-udev HOST=user@solitude
-make install-service HOST=user@solitude
-
-# Build linux/arm64 static binary & deploy
-make deploy HOST=user@solitude
-```
-
-## Raspberry Pi Setup
-
-Install the `udev` rule on your Pi so a non-root user can access `/dev/hidraw*`:
-
-```bash
-sudo cp udev/99-streamdeck.rules /etc/udev/rules.d/
-sudo udevadm control --reload-rules
-sudo udevadm trigger
-```
-
-Cross-compile from your workstation (zero CGo required):
-
-```bash
-# 64-bit Raspberry Pi OS (Pi 3/4/5/Zero 2 W)
-GOOS=linux GOARCH=arm64 go build -o streamdeck-demo ./cmd/demo
-
-# 32-bit Raspberry Pi OS
-GOOS=linux GOARCH=arm GOARM=7 go build -o streamdeck-demo ./cmd/demo
 ```
