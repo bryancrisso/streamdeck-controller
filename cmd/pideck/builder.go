@@ -198,12 +198,13 @@ func (d *daemon) buildPages(cfg config.Config) ([]*ui.Page, error) {
 		clocks     []*ui.DigitalClock
 		cpuGauges  []*ui.MetricGauge
 		memGauges  []*ui.MetricGauge
+		calendars  []*ui.WeekCalendar
 	)
 
 	for _, pc := range cfg.Pages {
 		page := ui.NewPage(pc.Name, 5, 3)
 		for _, wc := range pc.Widgets {
-			w := d.buildWidget(cfg, wc, &clocks, &cpuGauges, &memGauges)
+			w := d.buildWidget(cfg, wc, &clocks, &cpuGauges, &memGauges, &calendars)
 			if w == nil {
 				continue
 			}
@@ -219,6 +220,7 @@ func (d *daemon) buildPages(cfg config.Config) ([]*ui.Page, error) {
 	d.clocks = clocks
 	d.cpuGauges = cpuGauges
 	d.memGauges = memGauges
+	d.calendars = calendars
 	d.widgetsMu.Unlock()
 
 	d.syncClockSubLabels(time.Now())
@@ -227,7 +229,22 @@ func (d *daemon) buildPages(cfg config.Config) ([]*ui.Page, error) {
 	return builtPages, nil
 }
 
-func (d *daemon) buildWidget(cfg config.Config, wc config.WidgetConfig, clocks *[]*ui.DigitalClock, cpuGauges, memGauges *[]*ui.MetricGauge) ui.Widget {
+func applyButtonStyle(btn *ui.ActionButton, wc config.WidgetConfig, defaultIcon ui.Icon) *ui.ActionButton {
+	if ic, ok := ui.ParseIcon(wc.Icon); ok {
+		btn.Icon = ic
+	} else {
+		btn.Icon = defaultIcon
+	}
+	if bg, ok := config.ParseHexColor(wc.BgColor); ok {
+		btn.BgColor = &bg
+	}
+	if fg, ok := config.ParseHexColor(wc.FgColor); ok {
+		btn.FgColor = &fg
+	}
+	return btn
+}
+
+func (d *daemon) buildWidget(cfg config.Config, wc config.WidgetConfig, clocks *[]*ui.DigitalClock, cpuGauges, memGauges *[]*ui.MetricGauge, calendars *[]*ui.WeekCalendar) ui.Widget {
 	switch wc.Type {
 	case "clock":
 		use24 := true
@@ -299,6 +316,12 @@ func (d *daemon) buildWidget(cfg config.Config, wc config.WidgetConfig, clocks *
 		})
 		tog.OnIcon = ui.IconBell
 		tog.OffIcon = ui.IconBellOff
+		if ic, ok := ui.ParseIcon(wc.Icon); ok {
+			tog.OnIcon = ic
+		}
+		if col, ok := config.ParseHexColor(wc.BgColor); ok {
+			tog.OnColor = &col
+		}
 		tog.Font = d.fonts.regSmall
 		return tog
 
@@ -343,20 +366,18 @@ func (d *daemon) buildWidget(cfg config.Config, wc config.WidgetConfig, clocks *
 		if label == "" {
 			label = "SLEEP"
 		}
-		return &ui.ActionButton{
-			Icon:  ui.IconMoon,
+		return applyButtonStyle(&ui.ActionButton{
 			Label: label,
 			Font:  d.fonts.regSmall,
 			OnTap: func() { _ = d.SetPower("sleep") },
-		}
+		}, wc, ui.IconMoon)
 
 	case "dim":
 		label := wc.Label
 		if label == "" {
 			label = "DIM"
 		}
-		return &ui.ActionButton{
-			Icon:  ui.IconSun,
+		return applyButtonStyle(&ui.ActionButton{
 			Label: label,
 			Font:  d.fonts.regSmall,
 			OnTap: func() {
@@ -366,7 +387,7 @@ func (d *daemon) buildWidget(cfg config.Config, wc config.WidgetConfig, clocks *
 					_ = d.SetPower("dim")
 				}
 			},
-		}
+		}, wc, ui.IconSun)
 
 	case "media":
 		ms := ui.NewMediaStrip()
@@ -390,7 +411,41 @@ func (d *daemon) buildWidget(cfg config.Config, wc config.WidgetConfig, clocks *
 		cal := ui.NewWeekCalendar()
 		cal.Font = d.fonts.regSmall
 		cal.TitleFont = d.fonts.boldSmall
+		*calendars = append(*calendars, cal)
 		return cal
+
+	case "cal_prev":
+		label := wc.Label
+		if label == "" {
+			label = "-WK"
+		}
+		return applyButtonStyle(&ui.ActionButton{
+			Label: label,
+			Font:  d.fonts.regSmall,
+			OnTap: func() { d.calendarNav("prev") },
+		}, wc, ui.IconLeft)
+
+	case "cal_today":
+		label := wc.Label
+		if label == "" {
+			label = "TODAY"
+		}
+		return applyButtonStyle(&ui.ActionButton{
+			Label: label,
+			Font:  d.fonts.regSmall,
+			OnTap: func() { d.calendarNav("today") },
+		}, wc, ui.IconClock)
+
+	case "cal_next":
+		label := wc.Label
+		if label == "" {
+			label = "+WK"
+		}
+		return applyButtonStyle(&ui.ActionButton{
+			Label: label,
+			Font:  d.fonts.regSmall,
+			OnTap: func() { d.calendarNav("next") },
+		}, wc, ui.IconRight)
 
 	case "nav":
 		act := ui.NavNext
@@ -404,7 +459,7 @@ func (d *daemon) buildWidget(cfg config.Config, wc config.WidgetConfig, clocks *
 		case "switch":
 			act = ui.NavSwitch
 		}
-		return &ui.NavButton{
+		navBtn := &ui.NavButton{
 			Action:     act,
 			TargetPage: wc.TargetPage,
 			Pages:      d.pages,
@@ -412,6 +467,10 @@ func (d *daemon) buildWidget(cfg config.Config, wc config.WidgetConfig, clocks *
 			Font:       d.fonts.regSmall,
 			ShowDots:   true,
 		}
+		if ic, ok := ui.ParseIcon(wc.Icon); ok {
+			navBtn.Icon = ic
+		}
+		return navBtn
 
 	case "status":
 		fallback := wc.Label
@@ -440,12 +499,11 @@ func (d *daemon) buildWidget(cfg config.Config, wc config.WidgetConfig, clocks *
 			label = "RUN"
 		}
 		cmd := wc.Command
-		return &ui.ActionButton{
-			Icon:  ui.IconPower,
+		return applyButtonStyle(&ui.ActionButton{
 			Label: label,
 			Font:  d.fonts.regSmall,
 			OnTap: func() { runShellAsync(cmd) },
-		}
+		}, wc, ui.IconPower)
 
 	default:
 		return &ui.ActionButton{

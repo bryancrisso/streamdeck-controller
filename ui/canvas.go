@@ -39,6 +39,55 @@ const (
 	IconAlert
 )
 
+var iconByName = map[string]Icon{
+	"none":        IconNone,
+	"bell":        IconBell,
+	"bell_off":    IconBellOff,
+	"play":        IconPlay,
+	"pause":       IconPause,
+	"prev":        IconPrev,
+	"next":        IconNext,
+	"stop":        IconStop,
+	"vol_up":      IconVolumeUp,
+	"vol_down":    IconVolumeDown,
+	"vol_mute":    IconVolumeMute,
+	"sun":         IconSun,
+	"moon":        IconMoon,
+	"clock":       IconClock,
+	"timer":       IconTimer,
+	"thermometer": IconThermometer,
+	"wifi":        IconWifi,
+	"home":        IconHome,
+	"back":        IconBack,
+	"left":        IconLeft,
+	"right":       IconRight,
+	"plus":        IconPlus,
+	"minus":       IconMinus,
+	"power":       IconPower,
+	"check":       IconCheck,
+	"alert":       IconAlert,
+}
+
+// ParseIcon maps a string name (case-insensitive) to a built-in Icon.
+func ParseIcon(name string) (Icon, bool) {
+	if name == "" {
+		return IconNone, false
+	}
+	// Normalize lowercase/underscores without importing strings.
+	b := make([]byte, len(name))
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		} else if c == '-' || c == ' ' {
+			c = '_'
+		}
+		b[i] = c
+	}
+	ic, ok := iconByName[string(b)]
+	return ic, ok
+}
+
 // Fill fills the entire destination image with c.
 func Fill(dst *image.RGBA, c color.Color) {
 	if dst == nil {

@@ -1,9 +1,13 @@
 package web
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
+	"image"
+	"image/png"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,6 +44,8 @@ type Controller interface {
 	ActiveAlarm() *alarm.ActiveAlarm
 	SetPower(action string) error
 	DeckState() DeckStatus
+	TileSnapshot(key int) *image.RGBA
+	SimulateTap(key int) error
 }
 
 // Server serves the embedded Web Config UI and JSON Push-Status API.
@@ -76,6 +82,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/alarms/snooze", s.handleAlarmSnooze)
 	s.mux.HandleFunc("POST /api/alarms/stop", s.handleAlarmStop)
 	s.mux.HandleFunc("POST /api/power/{action}", s.handlePower)
+	s.mux.HandleFunc("GET /api/tile/{key}", s.handleTilePNG)
+	s.mux.HandleFunc("POST /api/key/{key}/tap", s.handleSimulateTap)
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -195,6 +203,41 @@ func (s *Server) handlePower(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "action": action})
+}
+
+func (s *Server) handleTilePNG(w http.ResponseWriter, r *http.Request) {
+	rawKey := strings.TrimSuffix(strings.TrimSpace(r.PathValue("key")), ".png")
+	key, err := strconv.Atoi(rawKey)
+	if err != nil || key < 0 || key >= 15 {
+		writeError(w, http.StatusBadRequest, "invalid key index")
+		return
+	}
+	img := s.ctrl.TileSnapshot(key)
+	if img == nil {
+		http.Error(w, "tile unavailable", http.StatusNotFound)
+		return
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		http.Error(w, "png encode failed", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(buf.Bytes())
+}
+
+func (s *Server) handleSimulateTap(w http.ResponseWriter, r *http.Request) {
+	key, err := strconv.Atoi(strings.TrimSpace(r.PathValue("key")))
+	if err != nil || key < 0 || key >= 15 {
+		writeError(w, http.StatusBadRequest, "invalid key index")
+		return
+	}
+	if err := s.ctrl.SimulateTap(key); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key": key})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

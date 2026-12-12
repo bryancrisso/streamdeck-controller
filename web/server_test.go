@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"encoding/json"
+	"image"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,6 +23,7 @@ type fakeController struct {
 	lastChime    bool
 	lastPower    string
 	testAlarmCnt int
+	lastTapped   int
 }
 
 func newFakeController() *fakeController {
@@ -74,6 +76,15 @@ func (f *fakeController) SetPower(action string) error {
 func (f *fakeController) DeckState() DeckStatus {
 	return DeckStatus{Connected: true, Model: "Stream Deck MK.2", PowerState: "active", Brightness: 70}
 }
+func (f *fakeController) TileSnapshot(key int) *image.RGBA {
+	return image.NewRGBA(image.Rect(0, 0, 72, 72))
+}
+func (f *fakeController) SimulateTap(key int) error {
+	f.mu.Lock()
+	f.lastTapped = key
+	f.mu.Unlock()
+	return nil
+}
 
 func TestWebServerEndpoints(t *testing.T) {
 	ctrl := newFakeController()
@@ -120,5 +131,18 @@ func TestWebServerEndpoints(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/config", bytes.NewReader(raw)))
 	if rec.Code != http.StatusOK || ctrl.GetConfig().ListenAddr != ":9999" {
 		t.Fatalf("PUT valid config failed: code=%d addr=%q", rec.Code, ctrl.GetConfig().ListenAddr)
+	}
+
+	// 6. Live tile PNG snapshot and simulated tap.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/tile/0.png", nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("GET /api/tile/0.png = %d (%s)", rec.Code, rec.Header().Get("Content-Type"))
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/key/7/tap", nil))
+	if rec.Code != http.StatusOK || ctrl.lastTapped != 7 {
+		t.Fatalf("POST /api/key/7/tap = %d, lastTapped=%d", rec.Code, ctrl.lastTapped)
 	}
 }

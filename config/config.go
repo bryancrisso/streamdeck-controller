@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/color"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -65,13 +67,15 @@ type PageConfig struct {
 
 // WidgetConfig places a widget on a page grid.
 type WidgetConfig struct {
-	Type       string `json:"type"` // clock, timer, cpu, mem, alarm_toggle, alarm_stepper, brightness, sleep, dim, media, calendar, nav, status_banner, status, status_list, command
+	Type       string `json:"type"` // clock, timer, cpu, mem, alarm_toggle, alarm_stepper, brightness, sleep, dim, media, calendar, cal_prev, cal_today, cal_next, nav, status_banner, status, status_list, command
 	Col        int    `json:"col"`
 	Row        int    `json:"row"`
 	W          int    `json:"w"`
 	H          int    `json:"h"`
 	Label      string `json:"label,omitempty"`
 	Icon       string `json:"icon,omitempty"`
+	BgColor    string `json:"bg_color,omitempty"`    // optional hex #RRGGBB
+	FgColor    string `json:"fg_color,omitempty"`    // optional hex #RRGGBB
 	StatusID   string `json:"status_id,omitempty"`   // for type="status"
 	Command    string `json:"command,omitempty"`     // for type="command"
 	NavAction  string `json:"nav_action,omitempty"`  // next, prev, home, back, switch
@@ -157,6 +161,9 @@ func DefaultConfig() Config {
 				Widgets: []WidgetConfig{
 					{Type: "calendar", Col: 0, Row: 0, W: 5, H: 2},
 					{Type: "nav", Col: 0, Row: 2, W: 1, H: 1, Label: "CTRL", NavAction: "prev"},
+					{Type: "cal_prev", Col: 1, Row: 2, W: 1, H: 1, Label: "-WK"},
+					{Type: "cal_today", Col: 2, Row: 2, W: 1, H: 1, Label: "TODAY"},
+					{Type: "cal_next", Col: 3, Row: 2, W: 1, H: 1, Label: "+WK"},
 					{Type: "nav", Col: 4, Row: 2, W: 1, H: 1, Label: "HOME", NavAction: "next"},
 				},
 			},
@@ -318,6 +325,16 @@ func (c Config) Validate(cols, rows int) error {
 			if w.Col < 0 || w.Row < 0 || w.W <= 0 || w.H <= 0 || w.Col+w.W > cols || w.Row+w.H > rows {
 				return fmt.Errorf("page %q widget %q (%d,%d %dx%d) out of %dx%d bounds", p.Name, w.Type, w.Col, w.Row, w.W, w.H, cols, rows)
 			}
+			if w.BgColor != "" {
+				if _, ok := ParseHexColor(w.BgColor); !ok {
+					return fmt.Errorf("page %q widget %q invalid bg_color %q", p.Name, w.Type, w.BgColor)
+				}
+			}
+			if w.FgColor != "" {
+				if _, ok := ParseHexColor(w.FgColor); !ok {
+					return fmt.Errorf("page %q widget %q invalid fg_color %q", p.Name, w.Type, w.FgColor)
+				}
+			}
 			for r := w.Row; r < w.Row+w.H; r++ {
 				for col := w.Col; col < w.Col+w.W; col++ {
 					if grid[r][col] != "" {
@@ -377,4 +394,29 @@ func ParseOptionalDuration(s string) (time.Duration, error) {
 		return 0, fmt.Errorf("negative duration %q", s)
 	}
 	return d, nil
+}
+
+// ParseHexColor parses "#RRGGBB" or "#RGB" into an opaque color.RGBA.
+func ParseHexColor(s string) (color.RGBA, bool) {
+	s = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(s), "#"))
+	switch len(s) {
+	case 3:
+		r, err1 := strconv.ParseUint(s[0:1]+s[0:1], 16, 8)
+		g, err2 := strconv.ParseUint(s[1:2]+s[1:2], 16, 8)
+		b, err3 := strconv.ParseUint(s[2:3]+s[2:3], 16, 8)
+		if err1 != nil || err2 != nil || err3 != nil {
+			return color.RGBA{}, false
+		}
+		return color.RGBA{R: uint8(r), G: uint8(g), B: uint8(b), A: 255}, true
+	case 6:
+		r, err1 := strconv.ParseUint(s[0:2], 16, 8)
+		g, err2 := strconv.ParseUint(s[2:4], 16, 8)
+		b, err3 := strconv.ParseUint(s[4:6], 16, 8)
+		if err1 != nil || err2 != nil || err3 != nil {
+			return color.RGBA{}, false
+		}
+		return color.RGBA{R: uint8(r), G: uint8(g), B: uint8(b), A: 255}, true
+	default:
+		return color.RGBA{}, false
+	}
 }

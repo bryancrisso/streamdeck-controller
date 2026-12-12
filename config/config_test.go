@@ -50,6 +50,16 @@ func TestConfigValidation(t *testing.T) {
 	if err := oob.Validate(5, 3); err == nil {
 		t.Fatal("expected out-of-bounds validation error")
 	}
+
+	// Hex color parsing & validation.
+	if c, ok := ParseHexColor("#38bdf8"); !ok || c.R != 0x38 || c.G != 0xbd || c.B != 0xf8 {
+		t.Fatalf("ParseHexColor(#38bdf8) = (%+v, %v)", c, ok)
+	}
+	badCol := DefaultConfig()
+	badCol.Pages[0].Widgets = []WidgetConfig{{Type: "sleep", Col: 0, Row: 0, W: 1, H: 1, BgColor: "not-a-color"}}
+	if err := badCol.Validate(5, 3); err == nil {
+		t.Fatal("expected invalid bg_color validation error")
+	}
 }
 
 func TestNightScheduleIsNightAt(t *testing.T) {

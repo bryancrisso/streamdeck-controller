@@ -119,6 +119,52 @@ func (a *App) UploadCount() uint64 {
 	return a.uploads.Load()
 }
 
+// TileSnapshot returns a thread-safe copy of the most recently rendered RGBA
+// image for key, or nil if key is out of bounds.
+func (a *App) TileSnapshot(key int) *image.RGBA {
+	a.renderMu.Lock()
+	defer a.renderMu.Unlock()
+	if key < 0 || key >= len(a.tiles) {
+		return nil
+	}
+	src := a.tiles[key]
+	cp := image.NewRGBA(src.Bounds())
+	copy(cp.Pix, src.Pix)
+	return cp
+}
+
+// SimulateTap routes a synthetic tap gesture to the widget currently occupying key
+// and triggers an immediate frame re-render.
+func (a *App) SimulateTap(key int) error {
+	m := a.deck.Model()
+	if key < 0 || key >= m.Keys {
+		return streamdeck.ErrInvalidKey
+	}
+	now := time.Now()
+	if a.power.State() == PowerAsleep {
+		if err := a.power.Wake(); err != nil {
+			return err
+		}
+		a.Invalidate()
+		_, err := a.RenderFrame(now)
+		return err
+	}
+	if a.power.State() == PowerDimmed {
+		_ = a.power.Wake()
+		a.Invalidate()
+	}
+	if page := a.pages.Current(); page != nil {
+		col, row := LocalPos(m.Cols, key)
+		if pl, found := page.WidgetAt(col, row); found {
+			pl.Widget.HandleGesture(GestureEvent{Key: key, Kind: GesturePress, Time: now}, col-pl.Rect.Col, row-pl.Rect.Row)
+			pl.Widget.HandleGesture(GestureEvent{Key: key, Kind: GestureRelease, Time: now}, col-pl.Rect.Col, row-pl.Rect.Row)
+			pl.Widget.HandleGesture(GestureEvent{Key: key, Kind: GestureTap, Time: now}, col-pl.Rect.Col, row-pl.Rect.Row)
+		}
+	}
+	_, err := a.RenderFrame(time.Now())
+	return err
+}
+
 // RenderFrame renders the active page at now and uploads only keys whose
 // pixel contents changed since the previous frame.
 func (a *App) RenderFrame(now time.Time) (int, error) {

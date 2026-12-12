@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"image"
 	"log"
 	"net/http"
 	"os"
@@ -53,6 +54,7 @@ type daemon struct {
 	clocks    []*ui.DigitalClock
 	cpuGauges []*ui.MetricGauge
 	memGauges []*ui.MetricGauge
+	calendars []*ui.WeekCalendar
 
 	statsMu     sync.Mutex
 	showTemp    bool
@@ -251,6 +253,42 @@ func (d *daemon) DeckState() web.DeckStatus {
 	st.Mem = d.memPct
 	d.statsMu.Unlock()
 	return st
+}
+
+func (d *daemon) TileSnapshot(key int) *image.RGBA {
+	d.appMu.RLock()
+	app := d.app
+	d.appMu.RUnlock()
+	if app == nil {
+		return nil
+	}
+	return app.TileSnapshot(key)
+}
+
+func (d *daemon) SimulateTap(key int) error {
+	d.appMu.RLock()
+	app := d.app
+	d.appMu.RUnlock()
+	if app == nil {
+		return errors.New("stream deck not connected")
+	}
+	return app.SimulateTap(key)
+}
+
+func (d *daemon) calendarNav(action string) {
+	d.widgetsMu.RLock()
+	cals := append([]*ui.WeekCalendar(nil), d.calendars...)
+	d.widgetsMu.RUnlock()
+	for _, cal := range cals {
+		switch action {
+		case "prev":
+			cal.PrevWeek()
+		case "today":
+			cal.GoToday()
+		case "next":
+			cal.NextWeek()
+		}
+	}
 }
 
 func (d *daemon) invalidateApp() {
