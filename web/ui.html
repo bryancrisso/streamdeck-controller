@@ -86,6 +86,8 @@
       <div class="row" style="justify-content:space-between">
         <div class="row">
           <select id="pageSelect" onchange="renderGrid()"></select>
+          <button class="btn sec" title="Move page earlier" onclick="movePage(-1)">←</button>
+          <button class="btn sec" title="Move page later" onclick="movePage(1)">→</button>
           <button class="btn sec" onclick="addPage()">+ Page</button>
           <button class="btn sec" onclick="renamePage()">Rename</button>
           <button class="btn danger" onclick="deletePage()">Delete</button>
@@ -595,6 +597,17 @@ function renamePage() {
   cfg.pages[idx].name = next.trim();
   renderAll();
   document.getElementById('pageSelect').value = idx;
+  renderGrid();
+}
+
+function movePage(delta) {
+  const idx = Number(document.getElementById('pageSelect').value) || 0;
+  const next = idx + delta;
+  if (next < 0 || next >= cfg.pages.length) return;
+  const [pg] = cfg.pages.splice(idx, 1);
+  cfg.pages.splice(next, 0, pg);
+  renderAll();
+  document.getElementById('pageSelect').value = next;
   renderGrid();
 }
 
