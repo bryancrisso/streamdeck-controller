@@ -34,7 +34,8 @@
   .deck-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; max-width: 560px; margin: 12px 0; }
   .cell { min-height: 76px; border-radius: 10px; background: var(--card2); border: 1px dashed var(--border); padding: 8px; cursor: pointer; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; font-size: 12px; position: relative; overflow: hidden; }
   .cell.filled { border-style: solid; border-color: var(--accent); background: #1d2a3d; }
-  .cell.selected { box-shadow: 0 0 0 2px #fff; }
+  .cell.selected { box-shadow: 0 0 0 2px #fff, 0 0 12px rgba(56,189,248,0.45); border-color: #fff; border-style: solid; }
+  .cell:hover { border-color: var(--accent); }
   .cell small { color: var(--muted); font-size: 10px; }
   .preview-grid { display: grid; grid-template-columns: repeat(5, 76px); gap: 8px; margin: 10px 0; }
   .preview-key { width: 76px; height: 76px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); background: #000; cursor: pointer; padding: 0; }
@@ -102,6 +103,7 @@
         </div>
       </div>
       <div id="widgetEditor" class="card" style="background:#121822; margin-top:12px;">
+        <div id="editorHeading" style="font-size:12px;color:var(--accent);font-weight:700;margin-bottom:8px">Click any tile above to select it</div>
         <div class="row">
           <label>Type<select id="wType" onchange="updateEditorFields()">
             <option>clock</option><option>status_list</option><option>status</option>
@@ -291,6 +293,7 @@
 
 <script>
 let cfg = null;
+let selectedCell = null;
 
 function toast(msg, isErr) {
   const el = document.getElementById('toast');
@@ -391,10 +394,11 @@ function renderGrid() {
       const hit = occupied[r + ',' + c];
       if (hit && !hit.origin) continue;
       const div = document.createElement('div');
-      div.className = 'cell' + (hit ? ' filled' : '');
+      const isSel = selectedCell && selectedCell.col === c && selectedCell.row === r;
+      div.className = 'cell' + (hit ? ' filled' : '') + (isSel ? ' selected' : '');
       if (hit) {
-        div.style.gridColumn = 'span ' + (hit.w.w || 1);
-        div.style.gridRow = 'span ' + (hit.w.h || 1);
+        div.style.gridColumn = (c + 1) + ' / span ' + (hit.w.w || 1);
+        div.style.gridRow = (r + 1) + ' / span ' + (hit.w.h || 1);
         if (hit.w.bg_color) div.style.background = hit.w.bg_color;
         if (hit.w.fg_color) div.style.color = hit.w.fg_color;
         const sub = hit.w.label || hit.w.status_id || (hit.w.nav_action === 'switch' ? '→ ' + (hit.w.target_page||'') : hit.w.nav_action) || '';
@@ -402,7 +406,9 @@ function renderGrid() {
         div.innerHTML = '<strong>' + hit.w.type + '</strong><small>' + ic + sub + '</small>';
         div.onclick = () => selectWidget(hit.w);
       } else {
-        div.innerHTML = '<small>' + c + ',' + r + '</small>';
+        div.style.gridColumn = (c + 1) + ' / span 1';
+        div.style.gridRow = (r + 1) + ' / span 1';
+        div.innerHTML = '<small>Empty (' + c + ',' + r + ')</small>';
         div.onclick = () => selectEmpty(c, r);
       }
       grid.appendChild(div);
@@ -411,6 +417,8 @@ function renderGrid() {
 }
 
 function selectEmpty(c, r) {
+  selectedCell = { col: c, row: r };
+  document.getElementById('editorHeading').textContent = `Selected empty slot (${c}, ${r}) — pick a widget below and click Place / Update`;
   document.getElementById('wCol').value = c;
   document.getElementById('wRow').value = r;
   document.getElementById('wW').value = 1;
@@ -425,9 +433,12 @@ function selectEmpty(c, r) {
   document.getElementById('wNavAction').value = 'next';
   document.getElementById('wUse24').checked = true;
   updateEditorFields();
+  renderGrid();
 }
 
 function selectWidget(w) {
+  selectedCell = { col: w.col, row: w.row };
+  document.getElementById('editorHeading').textContent = `Editing "${w.type}" at (${w.col}, ${w.row}) [${w.w||1}×${w.h||1}]`;
   document.getElementById('wType').value = w.type;
   document.getElementById('wCol').value = w.col;
   document.getElementById('wRow').value = w.row;
@@ -446,6 +457,7 @@ function selectWidget(w) {
   if (w.target_page) document.getElementById('wTargetPage').value = w.target_page;
   document.getElementById('wUse24').checked = w.use_24h !== false;
   updateEditorFields();
+  renderGrid();
 }
 
 function applyWidgetEdit() {
